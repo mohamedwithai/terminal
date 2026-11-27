@@ -1,6 +1,6 @@
 # Roadmap
 
-Order: **A** (done), **B** (done), **H**, **C**, **D**, **I**, **E**, **F**, **G**.
+Order: **A** (done), **B** (done), **H**, **C**, **D**, **I**, **E**, **F**, **G** (all done). Phase 2 (J-Q) is below.
 
 Work goes milestone by milestone. For each one: `flutter analyze` is clean,
 `flutter test` passes, the work is committed and pushed, CI is green, and
@@ -157,3 +157,77 @@ Tamil as a fallback.
 2. Download to the phone, upload from the phone (file picker), with progress
    and cancel. Rename, delete (with confirmation), new folder.
 3. Reuse the existing SSH connection when one is open.
+
+# Phase 2: Termius-level features *(proposed, order to be agreed)*
+
+Proposed order: **J**, **K**, **M**, **L**, **N**, **O**, **P**. The UI
+refresh (**Q**) goes into every milestone rather than coming last. dartssh2
+4.1.0 already has local, remote and dynamic (SOCKS) forwarding and agent
+forwarding, and its forward channel is an `SSHSocket`, which is what jump
+hosts need.
+
+## Milestone J: terminal bugs and polish
+
+1. *(fixed)* Ctrl+L / `clear` left part of a line at the top. The view was
+   not a whole number of rows tall, and xterm showed part of the scrollback
+   line above the screen in the leftover strip. `TerminalGridFit` sizes the
+   view to whole rows; the spare pixels go below it.
+2. Find in terminal: search the scrollback, highlight matches, next/previous.
+3. Links in the output: tap (or long-press, "Open link") to open a URL.
+4. Key bar editor: pick and reorder keys, custom keys that send a sequence
+   (`Ctrl+C`, `:wq⏎`, `sudo !!⏎`).
+5. Gestures: optional horizontal swipe on the terminal for arrow keys
+   (Termius-style), two-finger swipe to switch tabs.
+6. Hardware keyboard: Ctrl+Shift+C / V, Ctrl+Tab, Ctrl+Shift+T, Ctrl+= / -.
+7. Session output: "Copy all", save the session log to a file.
+
+## Milestone K: port forwarding
+
+1. Rules per host: local (`-L`), remote (`-R`), dynamic SOCKS (`-D`).
+2. Start with the terminal session or on their own (no terminal); a list
+   with on/off switches and live status (listening, connections, errors).
+3. Keep running in the background under the foreground service; the
+   notification counts tunnels.
+
+## Milestone L: jump hosts and connection options
+
+1. Jump host (ProxyJump) chain per host, through `forwardLocal` channels.
+2. Agent forwarding with the app's saved keys (asks per host).
+3. Per-host keepalive interval, environment variables, startup command.
+4. Not planned: Mosh (no Dart implementation), Telnet, serial.
+
+## Milestone M: hosts like Termius
+
+1. Groups (folders) whose settings (username, key, jump host, port) hosts
+   inherit. Identities: a reusable username plus password or key.
+2. OS detection at first connect (`/etc/os-release`) and the distro's logo
+   on the host avatar.
+3. Quick connect field (`user@host:port`, connect without saving), recent
+   connections, favourites pinned at the top, list / grid toggle.
+4. Known hosts screen: see, copy and remove saved fingerprints.
+
+## Milestone N: import, export and backup
+
+1. Import hosts from an OpenSSH `~/.ssh/config` (paste or file).
+2. Encrypted backup file (password-derived key, AES-GCM) holding hosts,
+   keys, snippets and settings; restore from it.
+3. Later, if wanted: sync between devices (needs a server).
+
+## Milestone O: tablets, landscape and broadcast
+
+1. Navigation rail and two-pane layouts on wide screens.
+2. Split view: two terminals side by side.
+3. Broadcast input: type once into several selected tabs.
+
+## Milestone P: SFTP upgrades
+
+1. Two panes, phone and server.
+2. Folder upload and download, permissions (chmod), resume.
+3. Open a text file in an editor and save it back.
+
+## Milestone Q: visual refresh (spread over J-P)
+
+1. App name, icon and splash (waiting for a name).
+2. Termius-like polish: empty states, first-run onboarding, smoother
+   transitions, host cards with OS logos and status, a light app theme.
+3. A screenshot pass on a real phone for every main screen.

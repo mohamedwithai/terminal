@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:ssh_app/models/auth_type.dart';
 import 'package:ssh_app/models/server_config.dart';
 import 'package:ssh_app/providers/ssh_providers.dart';
+import 'package:ssh_app/screens/terminal_fit.dart';
 import 'package:ssh_app/screens/terminal_screen.dart';
 import 'package:ssh_app/services/ssh/ssh_connection_service.dart';
 import 'package:ssh_app/services/ssh/ssh_connection_session.dart';
@@ -436,6 +437,79 @@ void main() {
         columns: size.columns,
         rows: size.rows,
       ));
+    });
+  });
+
+  group('screen fit', () {
+    test('the fitted height holds a whole number of rows', () {
+      expect(terminalFitHeight(454.7, 17), 442);
+      expect(terminalFitHeight(442, 17), 442);
+      expect(terminalFitHeight(10, 17), 10);
+      for (final cell in [16.4, 17.49, 18.2, 19.6]) {
+        for (var available = 100.0; available < 900; available += 13.7) {
+          final height = terminalFitHeight(available, cell);
+          final rows = (available / cell).floor();
+          expect(height ~/ cell, rows, reason: '$available / $cell');
+          expect(height, lessThanOrEqualTo(available));
+          expect(available - height, lessThan(cell));
+        }
+      }
+    });
+
+    testWidgets('Ctrl+L leaves nothing of the scrollback above the screen', (
+      tester,
+    ) async {
+      // This size left 12.7px above the first row, where part of the last
+      // scrollback line stayed after the screen was cleared.
+      tester.view.physicalSize = const Size(1080, 2000);
+      tester.view.devicePixelRatio = 3;
+      addTearDown(tester.view.reset);
+      final session = RecordingSession(server)..connected = true;
+      await tester.pumpWidget(
+        _terminalApp(
+          server,
+          session: session,
+          states: Stream.value(const SSHConnectionState.connected()),
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+      final shell = session.shells.single;
+      for (var i = 0; i < 100; i++) {
+        shell.emit('line $i\r\n');
+      }
+      shell.emit('\x1b[H\x1b[2J\$ ');
+      await tester.pump();
+      await tester.pump();
+
+      final terminal = _terminal(tester);
+      final view = tester.getSize(find.byType(TerminalView));
+      final viewport = tester.renderObject<RenderBox>(
+        find.descendant(
+          of: find.byType(TerminalView),
+          matching: find.byType(Scrollable),
+        ),
+      );
+      final position = tester
+          .state<ScrollableState>(
+            find.descendant(
+              of: find.byType(TerminalView),
+              matching: find.byType(Scrollable),
+            ),
+          )
+          .position;
+      final lineHeight = view.height / terminal.viewHeight;
+      expect(viewport.size.height, view.height);
+      // The view is exactly as tall as the rows it shows...
+      expect(view.height % lineHeight, closeTo(0, 1e-6));
+      // ...so the top of the view is the top of the screen's first row, not
+      // part of a scrollback line.
+      final topLine = position.pixels / lineHeight;
+      expect(topLine, closeTo(topLine.roundToDouble(), 1e-6));
+      expect(
+        topLine.round(),
+        terminal.buffer.lines.length - terminal.viewHeight,
+      );
     });
   });
 

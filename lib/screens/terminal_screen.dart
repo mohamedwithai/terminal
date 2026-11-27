@@ -16,6 +16,7 @@ import 'package:ssh_app/providers/snippet_providers.dart';
 import 'package:ssh_app/providers/ssh_providers.dart';
 import 'package:ssh_app/providers/vault_providers.dart';
 import 'package:ssh_app/screens/pty_resize.dart';
+import 'package:ssh_app/screens/terminal_fit.dart';
 import 'package:ssh_app/models/snippet.dart';
 import 'package:ssh_app/screens/files/sftp_browser_screen.dart';
 import 'package:ssh_app/screens/server_form_screen.dart';
@@ -952,6 +953,11 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen> {
 
     final terminalTheme = settings.terminalTheme.theme;
     final fontSize = _pinchFontSize ?? settings.fontSizeFor(_server.id);
+    final textStyle = TerminalStyle(
+      fontSize: fontSize,
+      fontFamily: settings.font.fontFamily,
+      fontFamilyFallback: const [...AppFonts.fallback, 'monospace'],
+    );
     final card = _cardModel(state);
     final statusColor = _statusColor(state, _attempted);
 
@@ -997,31 +1003,37 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen> {
                       terminalViewKey: _terminalViewKey,
                       onPaste: _pasteClipboard,
                       // TerminalView pads itself by MediaQuery.padding; the
-                      // keyboard bar below already keeps clear of the system
-                      // navigation bar, so the terminal can use every row.
+                      // bars above and the keyboard bar below already keep
+                      // clear of the system bars, so the terminal can use
+                      // every row.
                       child: MediaQuery.removePadding(
                         context: context,
+                        removeTop: true,
                         removeBottom: true,
-                        child: TerminalView(
-                          _terminal,
-                          key: _terminalViewKey,
-                          controller: _terminalController,
-                          scrollController: _scrollController,
-                          focusNode: _focusNode,
-                          autofocus: widget.active,
-                          deleteDetection: true,
-                          theme: terminalTheme,
-                          cursorType: settings.cursor.type,
-                          textStyle: TerminalStyle(
-                            fontSize: fontSize,
-                            fontFamily: settings.font.fontFamily,
-                            fontFamilyFallback: const [
-                              ...AppFonts.fallback,
-                              'monospace',
-                            ],
+                        // A whole number of rows, so nothing of the
+                        // scrollback peeks in above the screen (Ctrl+L left
+                        // part of a line at the top).
+                        child: TerminalGridFit(
+                          style: textStyle,
+                          background: terminalTheme.background,
+                          onTapBelow: () {
+                            _focusNode.requestFocus();
+                            _terminalViewKey.currentState?.requestKeyboard();
+                          },
+                          child: TerminalView(
+                            _terminal,
+                            key: _terminalViewKey,
+                            controller: _terminalController,
+                            scrollController: _scrollController,
+                            focusNode: _focusNode,
+                            autofocus: widget.active,
+                            deleteDetection: true,
+                            theme: terminalTheme,
+                            cursorType: settings.cursor.type,
+                            textStyle: textStyle,
+                            keyboardType: TextInputType.text,
+                            onKeyEvent: _onKeyEvent,
                           ),
-                          keyboardType: TextInputType.text,
-                          onKeyEvent: _onKeyEvent,
                         ),
                       ),
                     ),
