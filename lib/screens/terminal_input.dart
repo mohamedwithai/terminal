@@ -1,4 +1,5 @@
 import 'package:flutter/foundation.dart';
+import 'package:ssh_app/screens/terminal_clear.dart';
 import 'package:ssh_app/screens/terminal_keyboard_bar.dart';
 import 'package:xterm/xterm.dart';
 
@@ -75,7 +76,7 @@ class TerminalModifiers extends ChangeNotifier {
 /// [TerminalView] turns soft keyboard text, IME commits and hardware keys into
 /// [keyInput] and [textInput] calls, and the keyboard bar uses the same two,
 /// so these overrides are the one place an armed modifier is applied.
-class ModifierTerminal extends Terminal {
+class ModifierTerminal extends ClearAwareTerminal {
   ModifierTerminal({required this.modifiers, super.maxLines});
 
   final TerminalModifiers modifiers;
