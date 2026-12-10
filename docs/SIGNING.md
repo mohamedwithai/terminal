@@ -82,3 +82,18 @@ runner's temp directory and writes `android/key.properties`, which
 or if the release APK still has the debug signature. The run prints the
 certificate's SHA-256 so you can compare it with the `keytool -list` output.
 Both files are deleted at the end of the job.
+
+## Firebase App Distribution
+
+Each push to `main` also sends the signed release APK to Firebase App
+Distribution, so testers get it on their phone without downloading the GitHub
+artifact. Add the app in the Firebase console (Android package
+`com.sshapp.ssh_app`), then set these repository secrets:
+
+| Secret | Value |
+|---|---|
+| `FIREBASE_APP_ID` | Firebase console → Project settings → Your apps → App ID (`1:…:android:…`) |
+| `FIREBASE_SERVICE_ACCOUNT` | full JSON key of a service account with the *Firebase App Distribution Admin* role |
+
+Testers must be in the tester group with alias `testers`. Without these two
+secrets the upload step is skipped and the build still passes.

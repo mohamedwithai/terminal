@@ -10,11 +10,13 @@ permissions:
 
 jobs:
   build:
-    name: Analyze, test, build debug and release APKs
+    name: Analyze, test, build debug and release APKs, send to Firebase
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 50 # release notes list the commits since the last build
 
       - uses: actions/setup-java@v6
         with:
@@ -91,3 +93,42 @@ jobs:
           name: ssh-app-release
           path: build/app/outputs/flutter-apk/app-release.apk
           if-no-files-found: error
+
+      # Testers in the "testers" group get an email and see the new build in
+      # the Firebase App Tester app, which installs it over the last one.
+      # Skipped until the two secrets exist (docs/SIGNING.md).
+      - name: Send to Firebase App Distribution
+        env:
+          FIREBASE_APP_ID: ${{ secrets.FIREBASE_APP_ID }}
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+        run: |
+          set -o pipefail
+          if [ -z "$FIREBASE_APP_ID" ] || [ -z "$FIREBASE_SERVICE_ACCOUNT" ]; then
+            echo "::notice::FIREBASE_APP_ID or FIREBASE_SERVICE_ACCOUNT not set, skipping Firebase upload."
+            exit 0
+          fi
+          creds="$RUNNER_TEMP/firebase-sa.json"
+          trap 'rm -f "$creds"' EXIT
+          printf '%s' "$FIREBASE_SERVICE_ACCOUNT" > "$creds"
+
+          # Release notes: one line per commit since the previous push (or
+          # the last 5 for a manual run).
+          before="${{ github.event.before }}"
+          if [ -n "$before" ] && git cat-file -e "$before^{commit}" 2>/dev/null; then
+            range="$before..HEAD"
+          else
+            range="-5"
+          fi
+          notes="$RUNNER_TEMP/release-notes.txt"
+          {
+            echo "Build ${{ github.run_number }}"
+            git log $range --no-merges --pretty='• %s' | head -n 15 || true
+          } > "$notes"
+          cat "$notes"
+
+          # The "Download the release binary" line carries a token, so it is
+          # not printed to the public log.
+          GOOGLE_APPLICATION_CREDENTIALS="$creds" npx --yes firebase-tools@latest \
+            appdistribution:distribute build/app/outputs/flutter-apk/app-release.apk \
+            --app "$FIREBASE_APP_ID" --groups testers --release-notes-file "$notes" \
+            | { grep -v 'Download the release binary' || true; }
