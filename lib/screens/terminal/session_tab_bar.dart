@@ -131,7 +131,9 @@ Future<ServerConfig?> pickHostForSession(
   );
 }
 
-/// The row of session tabs under the terminal bar.
+/// The shown session as one pill in the terminal dock, with the number of
+/// open sessions. Tapping it opens the session switcher: every session (tap
+/// to switch, x to close) and New session.
 class SessionTabBar extends ConsumerWidget {
   const SessionTabBar({super.key});
 
@@ -139,93 +141,171 @@ class SessionTabBar extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final state = ref.watch(sessionTabsProvider);
     final labels = tabLabels(state.tabs);
-    return Container(
-      height: 44,
-      decoration: const BoxDecoration(
-        color: AppColors.bar,
-        border: Border(bottom: BorderSide(color: AppColors.border)),
-      ),
-      child: Row(
-        children: [
-          Expanded(
-            child: ListView(
-              scrollDirection: Axis.horizontal,
-              padding: const EdgeInsets.fromLTRB(8, 4, 4, 6),
-              children: [
-                for (final (i, tab) in state.tabs.indexed)
-                  _TabChip(
-                    key: ValueKey('tab-${tab.id}'),
-                    label: labels[i],
-                    status: tab.status,
-                    selected: tab.id == state.activeId,
-                    onTap: () =>
-                        ref.read(sessionTabsProvider.notifier).focus(tab.id),
-                    onClose: () => unawaited(
-                      closeSessionTab(context, ref, tab, label: labels[i]),
-                    ),
-                  ),
-              ],
-            ),
-          ),
-          IconButton(
-            key: const ValueKey('new-session'),
-            tooltip: 'New session',
-            icon: const Icon(Icons.add),
-            onPressed: () async {
-              final hosts = await ref.read(serverListProvider.future);
-              if (!context.mounted) return;
-              final host = await pickHostForSession(context, hosts);
-              if (host != null) {
-                ref.read(sessionTabsProvider.notifier).open(host);
-              }
-            },
-          ),
-        ],
+    final index = state.tabs.indexWhere((tab) => tab.id == state.activeId);
+    if (index < 0) return const SizedBox.shrink();
+    final active = state.tabs[index];
+    return Align(
+      alignment: Alignment.centerLeft,
+      child: SessionPill(
+        key: const ValueKey('session-switcher'),
+        label: labels[index],
+        status: active.status,
+        selected: true,
+        count: state.tabs.length,
+        onTap: () => unawaited(showSessionSwitcher(context, ref)),
       ),
     );
   }
 }
 
-class _TabChip extends StatelessWidget {
-  const _TabChip({
+/// Every open session, to switch to or close, and New session.
+Future<void> showSessionSwitcher(BuildContext context, WidgetRef ref) {
+  return showModalBottomSheet<void>(
+    context: context,
+    useSafeArea: true,
+    isScrollControlled: true,
+    builder: (sheetContext) => Consumer(
+      builder: (context, ref, _) {
+        final state = ref.watch(sessionTabsProvider);
+        final labels = tabLabels(state.tabs);
+        return SafeArea(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
+                child: Text(
+                  'Sessions',
+                  style: Theme.of(context).textTheme.titleLarge,
+                ),
+              ),
+              Flexible(
+                child: ListView(
+                  shrinkWrap: true,
+                  children: [
+                    for (final (i, tab) in state.tabs.indexed)
+                      ListTile(
+                        key: ValueKey('tab-${tab.id}'),
+                        selected: tab.id == state.activeId,
+                        selectedTileColor: AppColors.accentSoft,
+                        leading: HostAvatar(server: tab.server),
+                        title: Row(
+                          children: [
+                            StatusDot(color: tabStatusColor(tab.status)),
+                            const SizedBox(width: 8),
+                            Flexible(
+                              child: Text(
+                                labels[i],
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                          ],
+                        ),
+                        subtitle: Text(
+                          '${tab.server.username}@${tab.server.host}',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        trailing: IconButton(
+                          icon: Icon(
+                            Icons.close,
+                            semanticLabel: 'Close ${labels[i]}',
+                          ),
+                          onPressed: () async {
+                            final closed = await closeSessionTab(
+                              context,
+                              ref,
+                              tab,
+                              label: labels[i],
+                            );
+                            if (closed &&
+                                sheetContext.mounted &&
+                                ref.read(sessionTabsProvider).tabs.isEmpty) {
+                              Navigator.of(sheetContext).pop();
+                            }
+                          },
+                        ),
+                        onTap: () {
+                          ref.read(sessionTabsProvider.notifier).focus(tab.id);
+                          Navigator.of(sheetContext).pop();
+                        },
+                      ),
+                  ],
+                ),
+              ),
+              const Divider(height: 1),
+              ListTile(
+                key: const ValueKey('new-session'),
+                leading: const Icon(Icons.add),
+                title: const Text('New session'),
+                onTap: () async {
+                  final hosts = await ref.read(serverListProvider.future);
+                  if (!sheetContext.mounted) return;
+                  final host = await pickHostForSession(sheetContext, hosts);
+                  if (host == null) return;
+                  ref.read(sessionTabsProvider.notifier).open(host);
+                  if (sheetContext.mounted) Navigator.of(sheetContext).pop();
+                },
+              ),
+            ],
+          ),
+        );
+      },
+    ),
+  );
+}
+
+/// One session in the dock: status dot and host name.
+class SessionPill extends StatelessWidget {
+  const SessionPill({
     super.key,
     required this.label,
     required this.status,
     required this.selected,
-    required this.onTap,
-    required this.onClose,
+    this.onTap,
+    this.onClose,
+    this.count = 1,
   });
 
   final String label;
   final TabStatus status;
   final bool selected;
-  final VoidCallback onTap;
-  final VoidCallback onClose;
+  final VoidCallback? onTap;
+  final VoidCallback? onClose;
+
+  /// Open sessions; shown next to the name when more than one.
+  final int count;
 
   @override
   Widget build(BuildContext context) {
+    final close = onClose;
     return Padding(
       padding: const EdgeInsets.only(right: 6),
       child: Material(
-        color: selected ? AppColors.accentSoft : AppColors.surface,
+        color: selected ? AppColors.surfaceRaised : Colors.transparent,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(AppRadii.key),
+          borderRadius: BorderRadius.circular(20),
           side: BorderSide(
-            color: selected ? AppColors.accent : AppColors.border,
+            color: selected ? AppColors.borderStrong : AppColors.border,
           ),
         ),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
           onTap: onTap,
+          onLongPress: close,
           child: Padding(
-            padding: const EdgeInsets.only(left: 12),
+            padding: EdgeInsets.only(
+              left: 12,
+              right: selected && close != null ? 2 : 12,
+            ),
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
                 StatusDot(color: tabStatusColor(status)),
                 const SizedBox(width: 8),
-                ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 160),
+                Flexible(
                   child: Text(
                     label,
                     maxLines: 1,
@@ -237,19 +317,50 @@ class _TabChip extends StatelessWidget {
                     ),
                   ),
                 ),
-                InkResponse(
-                  onTap: onClose,
-                  radius: 18,
-                  child: Padding(
-                    padding: const EdgeInsets.all(8),
-                    child: Icon(
-                      Icons.close,
-                      size: 16,
-                      color: AppColors.muted,
-                      semanticLabel: 'Close $label',
+                if (count > 1) ...[
+                  const SizedBox(width: 8),
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 6,
+                      vertical: 1,
+                    ),
+                    decoration: BoxDecoration(
+                      color: AppColors.accentSoft,
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Text(
+                      '$count',
+                      key: const ValueKey('session-count'),
+                      style: const TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w700,
+                        color: AppColors.accent,
+                      ),
                     ),
                   ),
-                ),
+                ],
+                if (onTap != null && close == null) ...[
+                  const SizedBox(width: 2),
+                  const Icon(
+                    Icons.expand_more,
+                    size: 18,
+                    color: AppColors.muted,
+                  ),
+                ],
+                if (selected && close != null)
+                  InkResponse(
+                    onTap: close,
+                    radius: 16,
+                    child: Padding(
+                      padding: const EdgeInsets.all(7),
+                      child: Icon(
+                        Icons.close,
+                        size: 15,
+                        color: AppColors.muted,
+                        semanticLabel: 'Close $label',
+                      ),
+                    ),
+                  ),
               ],
             ),
           ),

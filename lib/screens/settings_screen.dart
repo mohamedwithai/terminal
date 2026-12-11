@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:ssh_app/models/app_settings.dart';
+import 'package:ssh_app/screens/keyboard/customize_keyboard_screen.dart';
 import 'package:ssh_app/screens/lock_settings.dart';
+import 'package:ssh_app/screens/settings/ai_settings_screen.dart';
 import 'package:ssh_app/providers/autocomplete_providers.dart';
 import 'package:ssh_app/providers/preferences_providers.dart';
 import 'package:ssh_app/providers/vault_providers.dart';
@@ -93,17 +95,24 @@ class SettingsScreen extends ConsumerWidget {
             onChanged: (cursor) =>
                 notifier.update((current) => current.copyWith(cursor: cursor)),
           ),
-          const _Header('Key bar'),
-          _Segments<KeyBarLayout>(
-            values: KeyBarLayout.values,
-            selected: settings.keyBar,
-            label: (layout) => layout.label,
-            onChanged: (layout) =>
-                notifier.update((current) => current.copyWith(keyBar: layout)),
-          ),
-          const SizedBox(height: 8),
+          const _Header('Keyboard'),
           _SwitchCard(
             children: [
+              ListTile(
+                key: const ValueKey('customize-keyboard'),
+                leading: const Icon(Icons.keyboard_alt_outlined),
+                title: const Text('Customize keys'),
+                subtitle: const Text(
+                  'Order, add and remove the keys above the keyboard',
+                ),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => const CustomizeKeyboardScreen(),
+                  ),
+                ),
+              ),
+              const Divider(),
               SwitchListTile(
                 title: const Text('Volume keys'),
                 subtitle: const Text('Volume down is CTRL, volume up is ↑'),
@@ -128,12 +137,25 @@ class SettingsScreen extends ConsumerWidget {
               SwitchListTile(
                 title: const Text('Suggest while typing'),
                 subtitle: const Text(
-                  'Grey text after the cursor and a list above the keys. '
-                  'Nothing runs until you press Enter.',
+                  'Grey text after the cursor and a short list. Nothing '
+                  'runs until you press Enter.',
                 ),
                 value: settings.autocomplete,
                 onChanged: (on) => notifier.update(
                   (current) => current.copyWith(autocomplete: on),
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+                child: _Segments<SuggestionStyle>(
+                  values: SuggestionStyle.values,
+                  selected: settings.suggestionStyle,
+                  label: (style) => style.label,
+                  onChanged: settings.autocomplete
+                      ? (style) => notifier.update(
+                          (current) => current.copyWith(suggestionStyle: style),
+                        )
+                      : (_) {},
                 ),
               ),
               const Divider(),
@@ -185,6 +207,26 @@ class SettingsScreen extends ConsumerWidget {
                   context: context,
                   isScrollControlled: true,
                   builder: (_) => const HistorySheet(),
+                ),
+              ),
+            ],
+          ),
+          const _Header('AI'),
+          _SwitchCard(
+            children: [
+              ListTile(
+                key: const ValueKey('ai-settings'),
+                leading: const Icon(Icons.auto_awesome),
+                title: const Text('AI command helper'),
+                subtitle: const Text(
+                  'Describe what you want, get the command. Needs your API '
+                  'key.',
+                ),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => const AiSettingsScreen(),
+                  ),
                 ),
               ),
             ],

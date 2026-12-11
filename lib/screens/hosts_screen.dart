@@ -9,7 +9,9 @@ import 'package:ssh_app/providers/ssh_providers.dart';
 import 'package:ssh_app/providers/vault_providers.dart';
 import 'package:ssh_app/screens/format.dart';
 import 'package:ssh_app/screens/server_form_screen.dart';
-import 'package:ssh_app/screens/settings_screen.dart';
+import 'package:ssh_app/screens/files/files_screen.dart';
+import 'package:ssh_app/screens/keys/keys_screen.dart';
+import 'package:ssh_app/screens/snippets/snippets_screen.dart';
 import 'package:ssh_app/screens/widgets/host_avatar.dart';
 import 'package:ssh_app/theme/tokens.dart';
 
@@ -90,19 +92,7 @@ class _HostsScreenState extends ConsumerState<HostsScreen> {
     }
 
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('Hosts'),
-        actions: [
-          IconButton(
-            tooltip: 'Settings',
-            icon: const Icon(Icons.tune),
-            onPressed: () => Navigator.of(context).push(
-              MaterialPageRoute<void>(builder: (_) => const SettingsScreen()),
-            ),
-          ),
-          const SizedBox(width: 4),
-        ],
-      ),
+      appBar: AppBar(title: const Text('Hosts')),
       floatingActionButton: FloatingActionButton.extended(
         heroTag: 'hosts-fab',
         onPressed: _openForm,
@@ -112,6 +102,7 @@ class _HostsScreenState extends ConsumerState<HostsScreen> {
       body: Column(
         children: [
           if (!secureStorageAvailable) const _InsecureContextBanner(),
+          const VaultShortcuts(),
           Expanded(
             child: servers.when(
               loading: () => const Center(child: CircularProgressIndicator()),
@@ -680,4 +671,111 @@ Future<bool> _confirmDelete(BuildContext context, String label) async {
     },
   );
   return confirmed ?? false;
+}
+
+/// Keys, snippets and files, one tap from the host list (Termius keeps them
+/// in its vault the same way).
+class VaultShortcuts extends StatelessWidget {
+  const VaultShortcuts({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    void open(Widget screen) =>
+        Navigator.of(context)
+            .push(MaterialPageRoute<void>(builder: (_) => screen));
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+      child: Row(
+        children: [
+          Expanded(
+            child: _VaultTile(
+              key: const ValueKey('vault-keys'),
+              icon: Icons.key_outlined,
+              label: 'Keys',
+              color: AppColors.avatars[1],
+              onTap: () => open(const KeysScreen()),
+            ),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: _VaultTile(
+              key: const ValueKey('vault-snippets'),
+              icon: Icons.code,
+              label: 'Snippets',
+              color: AppColors.avatars[2],
+              onTap: () => open(const SnippetsScreen()),
+            ),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: _VaultTile(
+              key: const ValueKey('vault-files'),
+              icon: Icons.folder_outlined,
+              label: 'Files',
+              color: AppColors.avatars[4],
+              onTap: () => open(const FilesScreen()),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _VaultTile extends StatelessWidget {
+  const _VaultTile({
+    super.key,
+    required this.icon,
+    required this.label,
+    required this.color,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final String label;
+  final Color color;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: AppColors.surface,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(AppRadii.button),
+        side: const BorderSide(color: AppColors.border),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 12),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: 34,
+                height: 34,
+                decoration: BoxDecoration(
+                  color: color.withValues(alpha: 0.16),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Icon(icon, size: 19, color: color),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                  color: AppColors.text,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 }

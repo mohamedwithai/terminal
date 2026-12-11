@@ -145,7 +145,14 @@ void main() {
       terminal.write('git p');
       await settle(tester);
       session.writes.clear();
-      await tester.tap(find.byTooltip('Right'));
+      final right = find.byKey(
+        const ValueKey('key-right'),
+        skipOffstage: false,
+      );
+      await tester.ensureVisible(right);
+      await tester.pumpAndSettle();
+      session.writes.clear();
+      await tester.tap(right);
       await tester.pump();
       expect(session.written, 'ull --rebase');
     },

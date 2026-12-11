@@ -73,7 +73,7 @@ class _SuggestionPanelState extends State<SuggestionPanel> {
                         mainAxisSize: MainAxisSize.min,
                         children: [
                           for (final (i, s) in _shown.indexed)
-                            _Row(
+                            SuggestionRow(
                               key: ValueKey('suggestion-$i'),
                               suggestion: s,
                               typed: widget.typed,
@@ -92,16 +92,20 @@ class _SuggestionPanelState extends State<SuggestionPanel> {
   }
 }
 
-class _Row extends StatelessWidget {
-  const _Row({
+/// One completion: its source icon, the text and a meta line.
+class SuggestionRow extends StatelessWidget {
+  const SuggestionRow({
     super.key,
     required this.suggestion,
     required this.typed,
     required this.highlighted,
     required this.onTap,
     required this.onLongPress,
+    this.height = suggestionRowHeight,
   });
 
+  /// Row height; the popup near the cursor uses smaller rows.
+  final double height;
   final Suggestion suggestion;
   final String typed;
   final bool highlighted;
@@ -124,7 +128,7 @@ class _Row extends StatelessWidget {
         onTap: onTap,
         onLongPress: onLongPress,
         child: SizedBox(
-          height: suggestionRowHeight,
+          height: height,
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 14),
             child: Row(

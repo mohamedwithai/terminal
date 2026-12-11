@@ -266,7 +266,8 @@ void main() {
       info: key.info,
     );
     await pumpApp(tester);
-    await tester.tap(find.text('Hosts'));
+    // Keys opened from the Hosts tab; Back returns to the hosts.
+    await tester.pageBack();
     await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(FloatingActionButton, 'New host'));
     await tester.pumpAndSettle();

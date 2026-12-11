@@ -7,9 +7,12 @@ import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:ssh_app/models/app_settings.dart';
+import 'package:ssh_app/models/keyboard_layout.dart';
 import 'package:ssh_app/models/server_config.dart';
 import 'package:ssh_app/providers/app_lock_providers.dart';
 import 'package:ssh_app/providers/autocomplete_providers.dart';
+import 'package:ssh_app/providers/keyboard_providers.dart';
 import 'package:ssh_app/providers/preferences_providers.dart';
 import 'package:ssh_app/providers/session_tabs_providers.dart';
 import 'package:ssh_app/providers/snippet_providers.dart';
@@ -27,17 +30,19 @@ import 'package:ssh_app/services/autocomplete/directory_lister.dart';
 import 'package:ssh_app/services/autocomplete/shell_integration.dart';
 import 'package:ssh_app/services/snippets/snippet_runner.dart';
 import 'package:ssh_app/screens/settings_screen.dart';
+import 'package:ssh_app/screens/terminal/ai_command_sheet.dart';
 import 'package:ssh_app/screens/terminal/autocomplete_controller.dart';
 import 'package:ssh_app/screens/terminal/connection_card.dart';
 import 'package:ssh_app/screens/terminal/connection_log_view.dart';
 import 'package:ssh_app/screens/terminal/host_key_sheet.dart';
 import 'package:ssh_app/screens/terminal/session_tab_bar.dart';
 import 'package:ssh_app/screens/terminal/suggestion_panel.dart';
+import 'package:ssh_app/screens/terminal/suggestion_popup.dart';
 import 'package:ssh_app/screens/terminal_input.dart';
-import 'package:ssh_app/screens/terminal_keyboard_bar.dart';
+import 'package:ssh_app/screens/keyboard/customize_keyboard_screen.dart';
+import 'package:ssh_app/screens/terminal/terminal_keys.dart';
 import 'package:ssh_app/screens/terminal_paste.dart';
 import 'package:ssh_app/screens/terminal_selection.dart';
-import 'package:ssh_app/screens/widgets/host_avatar.dart';
 import 'package:ssh_app/services/ssh/ssh_connection_session.dart';
 import 'package:ssh_app/services/ssh/ssh_connection_state.dart';
 import 'package:ssh_app/services/ssh/ssh_errors.dart';
@@ -126,8 +131,19 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen> {
   /// The snippet running now, for the banner above the key bar.
   ({String name, int step, int total})? _running;
 
-  /// Columns and rows, for the bar.
+  /// Columns and rows, shown for a moment after the size changes.
   final _gridSize = ValueNotifier<(int, int)>((80, 24));
+  var _showGridSize = false;
+  Timer? _gridSizeTimer;
+
+  /// The keys panel is shown in place of the soft keyboard.
+  var _keysPanel = false;
+
+  /// Height left over below the last whole row. It goes to the bottom as
+  /// padding, so the top row is never cut in half.
+
+  /// The view is scrolled back from the newest output.
+  var _scrolledBack = false;
 
   late ServerConfig _server = widget.server;
   late String _sessionId = widget.sessionId ?? const Uuid().v4();
@@ -206,11 +222,15 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen> {
     _terminal.onOutput = (data) {
       _auto.onInput(data);
       _sendToShell(data);
+      // Typing always brings the newest output back into view.
+      _jumpToBottom();
     };
     _terminal.onPrivateOSC = _auto.handleOsc;
     _terminal.addListener(_auto.onTerminalChanged);
     _terminal.onResize = _onTerminalResize;
     _modifiers.addListener(_onModifiersChanged);
+    _scrollController.addListener(_onScroll);
+    _focusNode.addListener(_onFocusChanged);
     HardwareKeyboard.instance.addHandler(_onHardwareKey);
     if (widget.autoConnect && !kIsWeb) {
       WidgetsBinding.instance.addPostFrameCallback((_) => _connect());
@@ -226,6 +246,9 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen> {
     _auto.dispose();
     _ptySize.dispose();
     _gridSize.dispose();
+    _gridSizeTimer?.cancel();
+    _scrollController.removeListener(_onScroll);
+    _focusNode.removeListener(_onFocusChanged);
     _modifiers.removeListener(_onModifiersChanged);
     _modifiers.dispose();
     _outputSub?.cancel();
@@ -268,6 +291,146 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen> {
     _session?.writeShell(utf8.encode(data));
   }
 
+  double get _cellHeight {
+    final view = _terminalViewKey.currentState;
+    if (view == null || !view.mounted || !view.renderTerminal.hasSize) {
+      return 16;
+    }
+    return view.renderTerminal.cellSize.height;
+  }
+
+  /// Scrolls to the newest output.
+  ///
+  /// xterm follows new output only while the view is exactly at the bottom,
+  /// so a tiny accidental drag used to leave it a few pixels short: new
+  /// output (and the prompt after Ctrl+L) then landed below the old lines
+  /// instead of at the top.
+  void _jumpToBottom() {
+    if (!_scrollController.hasClients) return;
+    final position = _scrollController.position;
+    if (position.pixels != position.maxScrollExtent) {
+      position.jumpTo(position.maxScrollExtent);
+    }
+  }
+
+  void _onScroll() {
+    if (!_scrollController.hasClients) return;
+    final position = _scrollController.position;
+    final back = position.maxScrollExtent - position.pixels > _cellHeight;
+    if (back != _scrolledBack && mounted) {
+      setState(() => _scrolledBack = back);
+    }
+  }
+
+  /// A scroll that stops less than a row from the bottom snaps to it, so the
+  /// view keeps following new output.
+  bool _onScrollEnd(ScrollEndNotification notification) {
+    if (!_scrollController.hasClients) return false;
+    final position = _scrollController.position;
+    final gap = position.maxScrollExtent - position.pixels;
+    if (gap > 0 && gap < _cellHeight) {
+      SchedulerBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _jumpToBottom();
+      });
+    }
+    return false;
+  }
+
+  void _onFocusChanged() {
+    // Tapping the terminal brings the keyboard back in place of the panel.
+    if (_focusNode.hasFocus && _keysPanel && mounted) {
+      setState(() => _keysPanel = false);
+    }
+  }
+
+  void _toggleKeysPanel() {
+    if (_keysPanel) {
+      setState(() => _keysPanel = false);
+      _focusNode.requestFocus();
+      return;
+    }
+    _focusNode.unfocus();
+    setState(() => _keysPanel = true);
+  }
+
+  /// Gives the keyboard focus back after an on-screen key, unless the keys
+  /// panel is standing in for the keyboard.
+  void _refocus() {
+    if (!_keysPanel) {
+      _focusNode.requestFocus();
+    }
+  }
+
+  /// Runs a key from the toolbar or the keys panel.
+  void _onKeyDef(KeyDef key) {
+    final KeyAction action;
+    try {
+      action = key.action;
+    } on KeySpecException {
+      return;
+    }
+    switch (action) {
+      case ModifierAction(ctrl: true):
+        _modifiers.toggleCtrl();
+      case ModifierAction(ctrl: false):
+        _modifiers.toggleAlt();
+      case PasteAction():
+        unawaited(_pasteClipboard());
+      case SnippetsAction():
+        unawaited(_openSnippets());
+      case TextAction(:final text):
+        _terminal.textInput(text);
+        _refocus();
+      case StrokesAction(:final strokes):
+        for (final stroke in strokes) {
+          _sendStroke(stroke);
+        }
+        _refocus();
+    }
+  }
+
+  void _sendStroke(KeyStroke stroke) {
+    final key = stroke.key;
+    if (key != null) {
+      if (key == TerminalKey.arrowRight &&
+          !stroke.ctrl &&
+          !stroke.alt &&
+          !stroke.shift &&
+          _auto.acceptGhost()) {
+        return;
+      }
+      _terminal.keyInput(
+        key,
+        ctrl: stroke.ctrl,
+        alt: stroke.alt,
+        shift: stroke.shift,
+      );
+      return;
+    }
+    var char = stroke.char!;
+    if (stroke.shift) char = char.toUpperCase();
+    _terminal.textInput(
+      applyModifiers(char, ctrl: stroke.ctrl, alt: stroke.alt),
+    );
+  }
+
+  /// Asks the AI helper for a command and types it at the prompt, without
+  /// Enter: the user reads it and runs it.
+  Future<void> _askAi() async {
+    final command = await showAiCommandSheet(context);
+    if (!mounted || command == null || command.isEmpty) return;
+    // As a paste: an armed CTRL does not change it, and a program that
+    // asked for bracketed paste gets it marked as such.
+    _terminal.paste(command);
+    _refocus();
+  }
+
+  Future<void> _customizeKeys() async {
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(builder: (_) => const CustomizeKeyboardScreen()),
+    );
+  }
+
   /// Called by xterm during layout whenever the view's size in cells changes:
   /// the soft keyboard showing or hiding, rotation, or a pinch-zoom.
   void _onTerminalResize(int columns, int rows, int cellWidth, int cellHeight) {
@@ -278,10 +441,17 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen> {
       pixelWidth: columns * cellWidth,
       pixelHeight: rows * cellHeight,
     ));
-    // Widgets cannot change during layout; the bar updates after the frame.
+    // Widgets cannot change during layout; the size shows after the frame.
     SchedulerBinding.instance.addPostFrameCallback((_) {
-      if (mounted) {
-        _gridSize.value = (columns, rows);
+      if (!mounted) return;
+      final changed = _gridSize.value != (columns, rows);
+      _gridSize.value = (columns, rows);
+      if (changed && _shell != null) {
+        _gridSizeTimer?.cancel();
+        setState(() => _showGridSize = true);
+        _gridSizeTimer = Timer(const Duration(milliseconds: 1200), () {
+          if (mounted) setState(() => _showGridSize = false);
+        });
       }
     });
   }
@@ -687,20 +857,6 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen> {
     });
   }
 
-  void _sendKey(TerminalKey key) {
-    if (key == TerminalKey.arrowRight && _auto.acceptGhost()) {
-      _focusNode.requestFocus();
-      return;
-    }
-    _terminal.keyInput(key);
-    _focusNode.requestFocus();
-  }
-
-  void _sendText(String text) {
-    _terminal.textInput(text);
-    _focusNode.requestFocus();
-  }
-
   /// Pastes the clipboard, from the keyboard bar or the selection toolbar.
   ///
   /// Text with a line break is shown first and only pasted once confirmed,
@@ -723,11 +879,8 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen> {
       }
     }
     _terminal.paste(preparePaste(text));
-    if (_scrollController.hasClients) {
-      final position = _scrollController.position;
-      position.jumpTo(position.maxScrollExtent);
-    }
-    _focusNode.requestFocus();
+    _jumpToBottom();
+    _refocus();
   }
 
   /// Applies an armed on-screen modifier to a character typed on a hardware
@@ -920,18 +1073,6 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen> {
     }
   }
 
-  static Color _statusColor(SSHConnectionState? state, bool attempted) {
-    return switch (state?.status) {
-      SSHConnectionStatus.connected => AppColors.accent,
-      SSHConnectionStatus.connecting ||
-      SSHConnectionStatus.awaitingHostKeyConfirmation ||
-      SSHConnectionStatus.reconnecting => AppColors.warn,
-      SSHConnectionStatus.error ||
-      SSHConnectionStatus.disconnected => AppColors.error,
-      null => attempted ? AppColors.warn : AppColors.muted,
-    };
-  }
-
   @override
   Widget build(BuildContext context) {
     final connection = ref.watch(sshSessionStateProvider(_args));
@@ -959,155 +1100,238 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen> {
       fontFamilyFallback: const [...AppFonts.fallback, 'monospace'],
     );
     final card = _cardModel(state);
-    final statusColor = _statusColor(state, _attempted);
 
+    final keyGroups = ref.watch(keyGroupsProvider);
     final scaffold = Scaffold(
       backgroundColor: terminalTheme.background,
       resizeToAvoidBottomInset: true,
-      appBar: _TerminalBar(
-        server: _server,
-        statusColor: statusColor,
-        gridSize: _gridSize,
-        onBack: _back,
-        onSnippets: () => unawaited(_openSnippets()),
-        onSettings: () => Navigator.of(
-          context,
-        ).push(MaterialPageRoute<void>(builder: (_) => const SettingsScreen())),
-        onLog: _showDetails,
-        onIntegration: () => unawaited(_installShellIntegration()),
-        onFiles: () => Navigator.of(context).push(
-          MaterialPageRoute<void>(
-            builder: (_) => SftpBrowserScreen(server: _server, reuse: _session),
-          ),
-        ),
-        onDisconnect: () => unawaited(_leave()),
-      ),
-      body: Column(
-        children: [
-          widget.tabsBar ??
-              _SessionTabs(server: _server, statusColor: statusColor),
-          Expanded(
-            child: Stack(
-              children: [
-                Positioned.fill(
-                  child: Listener(
-                    behavior: HitTestBehavior.translucent,
-                    onPointerDown: _onPointerDown,
-                    onPointerMove: _onPointerMove,
-                    onPointerUp: _endPointer,
-                    onPointerCancel: _endPointer,
-                    child: TerminalSelectionOverlay(
-                      terminal: _terminal,
-                      controller: _terminalController,
-                      scrollController: _scrollController,
-                      terminalViewKey: _terminalViewKey,
-                      onPaste: _pasteClipboard,
-                      // TerminalView pads itself by MediaQuery.padding; the
-                      // bars above and the keyboard bar below already keep
-                      // clear of the system bars, so the terminal can use
-                      // every row.
-                      child: MediaQuery.removePadding(
-                        context: context,
-                        removeTop: true,
-                        removeBottom: true,
-                        // A whole number of rows, so nothing of the
-                        // scrollback peeks in above the screen (Ctrl+L left
-                        // part of a line at the top).
-                        child: TerminalGridFit(
-                          style: textStyle,
-                          background: terminalTheme.background,
-                          onTapBelow: () {
-                            _focusNode.requestFocus();
-                            _terminalViewKey.currentState?.requestKeyboard();
-                          },
-                          child: TerminalView(
-                            _terminal,
-                            key: _terminalViewKey,
-                            controller: _terminalController,
-                            scrollController: _scrollController,
-                            focusNode: _focusNode,
-                            autofocus: widget.active,
-                            deleteDetection: true,
-                            theme: terminalTheme,
-                            cursorType: settings.cursor.type,
-                            textStyle: textStyle,
-                            keyboardType: TextInputType.text,
-                            onKeyEvent: _onKeyEvent,
+      body: SafeArea(
+        bottom: false,
+        child: Column(
+          children: [
+            Expanded(
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  Positioned.fill(
+                    child: Listener(
+                      behavior: HitTestBehavior.translucent,
+                      onPointerDown: _onPointerDown,
+                      onPointerMove: _onPointerMove,
+                      onPointerUp: _endPointer,
+                      onPointerCancel: _endPointer,
+                      child: TerminalSelectionOverlay(
+                        terminal: _terminal,
+                        controller: _terminalController,
+                        scrollController: _scrollController,
+                        terminalViewKey: _terminalViewKey,
+                        onPaste: _pasteClipboard,
+                        // TerminalView pads itself by MediaQuery.padding;
+                        // the bars around it already keep clear of the
+                        // system bars, so the terminal can use every row.
+                        child: MediaQuery.removePadding(
+                          context: context,
+                          removeTop: true,
+                          removeBottom: true,
+                          child: Padding(
+                            // A little air at the screen edges; xterm counts
+                            // columns from the width it gets.
+                            padding: const EdgeInsets.symmetric(horizontal: 4),
+                            // A whole number of rows, so nothing of the
+                            // scrollback peeks in above the screen (Ctrl+L
+                            // left part of a line at the top).
+                            child: TerminalGridFit(
+                              style: textStyle,
+                              background: terminalTheme.background,
+                              onTapBelow: () {
+                                _focusNode.requestFocus();
+                                _terminalViewKey.currentState
+                                    ?.requestKeyboard();
+                              },
+                              child:
+                                  NotificationListener<ScrollEndNotification>(
+                                    onNotification: _onScrollEnd,
+                                    child: TerminalView(
+                                      _terminal,
+                                      key: _terminalViewKey,
+                                      controller: _terminalController,
+                                      scrollController: _scrollController,
+                                      focusNode: _focusNode,
+                                      autofocus: widget.active,
+                                      deleteDetection: true,
+                                      theme: terminalTheme,
+                                      cursorType: settings.cursor.type,
+                                      textStyle: textStyle,
+                                      keyboardType: TextInputType.text,
+                                      onKeyEvent: _onKeyEvent,
+                                    ),
+                                  ),
+                            ),
                           ),
                         ),
                       ),
                     ),
                   ),
-                ),
-                Positioned.fill(
-                  child: IgnorePointer(
-                    child: ListenableBuilder(
-                      listenable: _auto,
-                      builder: (context, _) => _GhostText(
-                        controller: _auto,
-                        viewKey: _terminalViewKey,
-                        fontSize: fontSize,
-                        fontFamily: settings.font.fontFamily,
-                      ),
-                    ),
-                  ),
-                ),
-                if (card != null)
-                  Positioned(
-                    top: 12,
-                    left: 12,
-                    right: 12,
-                    child: Center(
-                      child: ConstrainedBox(
-                        constraints: const BoxConstraints(maxWidth: 440),
-                        child: ConnectionCard(
-                          model: card,
-                          onCancel: () => unawaited(_cancel()),
-                          onDetails: _showDetails,
-                          onRetry: () => unawaited(_retry()),
-                          onEditHost: () => unawaited(_editHost()),
+                  Positioned.fill(
+                    child: IgnorePointer(
+                      child: ListenableBuilder(
+                        listenable: _auto,
+                        builder: (context, _) => _GhostText(
+                          controller: _auto,
+                          viewKey: _terminalViewKey,
+                          fontSize: fontSize,
+                          fontFamily: settings.font.fontFamily,
                         ),
                       ),
                     ),
                   ),
-              ],
+                  if (_showGridSize)
+                    Positioned(
+                      top: 12,
+                      left: 0,
+                      right: 0,
+                      child: IgnorePointer(
+                        child: Center(
+                          child: ValueListenableBuilder<(int, int)>(
+                            valueListenable: _gridSize,
+                            builder: (context, size, _) =>
+                                _GridSizeChip(columns: size.$1, rows: size.$2),
+                          ),
+                        ),
+                      ),
+                    ),
+                  if (_scrolledBack)
+                    Positioned(
+                      right: 12,
+                      bottom: 12,
+                      child: FloatingActionButton.small(
+                        key: const ValueKey('scroll-to-bottom'),
+                        heroTag: null,
+                        tooltip: 'Jump to the newest output',
+                        backgroundColor: AppColors.surfaceRaised,
+                        foregroundColor: AppColors.text,
+                        onPressed: _jumpToBottom,
+                        child: const Icon(Icons.keyboard_double_arrow_down),
+                      ),
+                    ),
+                  if (settings.suggestionStyle == SuggestionStyle.nearCursor)
+                    ListenableBuilder(
+                      listenable: _auto,
+                      builder: (context, _) => SuggestionPopup(
+                        suggestions: _auto.suggestions,
+                        typed: _auto.line ?? '',
+                        viewKey: _terminalViewKey,
+                        onFill: (suggestion) {
+                          _auto.accept(suggestion);
+                          _refocus();
+                        },
+                        onFillAndRun: (suggestion) {
+                          _auto.accept(suggestion, enter: true);
+                          _refocus();
+                        },
+                      ),
+                    ),
+                  if (card != null)
+                    Positioned(
+                      top: 12,
+                      left: 12,
+                      right: 12,
+                      child: Center(
+                        child: ConstrainedBox(
+                          constraints: const BoxConstraints(maxWidth: 440),
+                          child: ConnectionCard(
+                            model: card,
+                            onCancel: () => unawaited(_cancel()),
+                            onDetails: _showDetails,
+                            onRetry: () => unawaited(_retry()),
+                            onEditHost: () => unawaited(_editHost()),
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
             ),
-          ),
-          ListenableBuilder(
-            listenable: _auto,
-            builder: (context, _) => SuggestionPanel(
-              suggestions: _auto.suggestions,
-              typed: _auto.line ?? '',
-              onFill: (suggestion) {
-                _auto.accept(suggestion);
-                _focusNode.requestFocus();
-              },
-              onFillAndRun: (suggestion) {
-                _auto.accept(suggestion, enter: true);
-                _focusNode.requestFocus();
-              },
+            if (settings.suggestionStyle == SuggestionStyle.aboveKeys)
+              ListenableBuilder(
+                listenable: _auto,
+                builder: (context, _) => SuggestionPanel(
+                  suggestions: _auto.suggestions,
+                  typed: _auto.line ?? '',
+                  onFill: (suggestion) {
+                    _auto.accept(suggestion);
+                    _refocus();
+                  },
+                  onFillAndRun: (suggestion) {
+                    _auto.accept(suggestion, enter: true);
+                    _refocus();
+                  },
+                ),
+              ),
+            if (_running != null)
+              _SnippetBanner(
+                name: _running!.name,
+                step: _running!.step,
+                total: _running!.total,
+                onStop: _runner.cancel,
+              ),
+            _TerminalDock(
+              sessions:
+                  widget.tabsBar ??
+                  SessionPill(
+                    label: _server.label,
+                    status: tabStatusFor(state, attempted: _attempted),
+                    selected: true,
+                  ),
+              keysPanelOpen: _keysPanel,
+              onBack: _back,
+              onKeysPanel: _toggleKeysPanel,
+              onAi: () => unawaited(_askAi()),
+              onSnippets: () => unawaited(_openSnippets()),
+              onSettings: () => Navigator.of(context).push(
+                MaterialPageRoute<void>(builder: (_) => const SettingsScreen()),
+              ),
+              onLog: _showDetails,
+              onIntegration: () => unawaited(_installShellIntegration()),
+              onFiles: () => Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) =>
+                      SftpBrowserScreen(server: _server, reuse: _session),
+                ),
+              ),
+              onCustomizeKeys: () => unawaited(_customizeKeys()),
+              onDisconnect: () => unawaited(_leave()),
             ),
-          ),
-          if (_running != null)
-            _SnippetBanner(
-              name: _running!.name,
-              step: _running!.step,
-              total: _running!.total,
-              onStop: _runner.cancel,
+            if (_keysPanel)
+              KeysPanel(
+                groups: keyGroups,
+                ctrl: _modifiers.ctrl,
+                alt: _modifiers.alt,
+                haptics: settings.haptics,
+                onKey: _onKeyDef,
+                onCustomize: () => unawaited(_customizeKeys()),
+                onKeyboard: _toggleKeysPanel,
+              )
+            else
+              KeyToolbar(
+                groups: keyGroups,
+                ctrl: _modifiers.ctrl,
+                alt: _modifiers.alt,
+                haptics: settings.haptics,
+                onKey: _onKeyDef,
+              ),
+            // Clear of the system navigation bar when the keyboard is down.
+            ColoredBox(
+              color: AppColors.bar,
+              child: SizedBox(
+                height: MediaQuery.viewInsetsOf(context).bottom > 0
+                    ? 0
+                    : MediaQuery.paddingOf(context).bottom,
+                width: double.infinity,
+              ),
             ),
-          TerminalKeyboardBar(
-            ctrl: _modifiers.ctrl,
-            alt: _modifiers.alt,
-            onToggleCtrl: _modifiers.toggleCtrl,
-            onToggleAlt: _modifiers.toggleAlt,
-            onKey: _sendKey,
-            onText: _sendText,
-            onPaste: () => unawaited(_pasteClipboard()),
-            onSnippets: () => unawaited(_openSnippets()),
-            layout: settings.keyBar,
-            haptics: settings.haptics,
-          ),
-        ],
+          ],
+        ),
       ),
     );
 
@@ -1122,6 +1346,10 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen> {
         if (didPop) {
           return;
         }
+        if (_keysPanel) {
+          setState(() => _keysPanel = false);
+          return;
+        }
         unawaited(_leave());
       },
       child: scaffold,
@@ -1129,188 +1357,176 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen> {
   }
 }
 
-/// The 50px bar: back, status dot, host name, size, snippets and menu.
-class _TerminalBar extends StatelessWidget implements PreferredSizeWidget {
-  const _TerminalBar({
-    required this.server,
-    required this.statusColor,
-    required this.gridSize,
+/// The bar under the terminal: back to the hosts, the sessions, the keys
+/// panel and a menu with the rest.
+class _TerminalDock extends StatelessWidget {
+  const _TerminalDock({
+    required this.sessions,
+    required this.keysPanelOpen,
     required this.onBack,
+    required this.onKeysPanel,
+    required this.onAi,
     required this.onSnippets,
     required this.onSettings,
     required this.onLog,
     required this.onIntegration,
     required this.onFiles,
+    required this.onCustomizeKeys,
     required this.onDisconnect,
   });
 
-  final ServerConfig server;
-  final Color statusColor;
-  final ValueListenable<(int, int)> gridSize;
+  final Widget sessions;
+  final bool keysPanelOpen;
   final VoidCallback onBack;
+  final VoidCallback onKeysPanel;
+  final VoidCallback onAi;
   final VoidCallback onSnippets;
   final VoidCallback onSettings;
   final VoidCallback onLog;
   final VoidCallback onIntegration;
   final VoidCallback onFiles;
+  final VoidCallback onCustomizeKeys;
   final VoidCallback onDisconnect;
 
   @override
-  Size get preferredSize => const Size.fromHeight(AppSizes.terminalBar);
-
-  @override
   Widget build(BuildContext context) {
-    return Material(
-      color: AppColors.bar,
-      child: SafeArea(
-        bottom: false,
-        child: SizedBox(
-          height: AppSizes.terminalBar,
-          child: Row(
-            children: [
-              IconButton(
-                tooltip: 'Back',
-                icon: const Icon(Icons.arrow_back),
-                onPressed: onBack,
-              ),
-              StatusDot(color: statusColor, size: 10),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Text(
-                  server.label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    fontSize: 16,
-                    fontWeight: FontWeight.w600,
-                    color: AppColors.text,
-                  ),
+    return Container(
+      key: const ValueKey('terminal-dock'),
+      height: 46,
+      decoration: const BoxDecoration(
+        color: AppColors.bar,
+        border: Border(top: BorderSide(color: AppColors.border)),
+      ),
+      child: Row(
+        children: [
+          IconButton(
+            tooltip: 'Back',
+            icon: const Icon(Icons.chevron_left),
+            onPressed: onBack,
+          ),
+          Expanded(child: sessions),
+          IconButton(
+            key: const ValueKey('ai-command'),
+            tooltip: 'Ask AI for a command',
+            icon: const Icon(Icons.auto_awesome_outlined),
+            onPressed: onAi,
+          ),
+          IconButton(
+            key: const ValueKey('keys-panel-toggle'),
+            tooltip: keysPanelOpen ? 'Show keyboard' : 'All keys',
+            isSelected: keysPanelOpen,
+            color: keysPanelOpen ? AppColors.accent : null,
+            icon: Icon(
+              keysPanelOpen ? Icons.keyboard_outlined : Icons.apps_rounded,
+            ),
+            onPressed: onKeysPanel,
+          ),
+          PopupMenuButton<String>(
+            tooltip: 'More',
+            icon: const Icon(Icons.more_vert),
+            onSelected: (value) => switch (value) {
+              'snippets' => onSnippets(),
+              'settings' => onSettings(),
+              'log' => onLog(),
+              'integration' => onIntegration(),
+              'files' => onFiles(),
+              'keys' => onCustomizeKeys(),
+              _ => onDisconnect(),
+            },
+            itemBuilder: (context) => const [
+              PopupMenuItem(
+                value: 'snippets',
+                child: ListTile(
+                  leading: Icon(Icons.code),
+                  title: Text('Snippets'),
+                  contentPadding: EdgeInsets.zero,
                 ),
               ),
-              ValueListenableBuilder<(int, int)>(
-                valueListenable: gridSize,
-                builder: (context, size, _) => Text(
-                  '${size.$1}×${size.$2}',
-                  key: const ValueKey('terminal-grid-size'),
-                  style: const TextStyle(
-                    fontFamily: AppFonts.mono,
-                    fontSize: 12,
-                    color: AppColors.muted,
-                  ),
+              PopupMenuItem(
+                value: 'files',
+                child: ListTile(
+                  leading: Icon(Icons.folder_outlined),
+                  title: Text('Browse files'),
+                  contentPadding: EdgeInsets.zero,
                 ),
               ),
-              IconButton(
-                tooltip: 'Snippets',
-                icon: const Icon(Icons.code),
-                onPressed: onSnippets,
+              PopupMenuItem(
+                value: 'keys',
+                child: ListTile(
+                  leading: Icon(Icons.keyboard_alt_outlined),
+                  title: Text('Customize keys'),
+                  contentPadding: EdgeInsets.zero,
+                ),
               ),
-              PopupMenuButton<String>(
-                tooltip: 'More',
-                icon: const Icon(Icons.more_vert),
-                onSelected: (value) => switch (value) {
-                  'settings' => onSettings(),
-                  'log' => onLog(),
-                  'integration' => onIntegration(),
-                  'files' => onFiles(),
-                  _ => onDisconnect(),
-                },
-                itemBuilder: (context) => const [
-                  PopupMenuItem(
-                    value: 'settings',
-                    child: ListTile(
-                      leading: Icon(Icons.tune),
-                      title: Text('Settings'),
-                      contentPadding: EdgeInsets.zero,
-                    ),
+              PopupMenuItem(
+                value: 'integration',
+                child: ListTile(
+                  leading: Icon(Icons.auto_fix_high),
+                  title: Text('Shell integration'),
+                  contentPadding: EdgeInsets.zero,
+                ),
+              ),
+              PopupMenuItem(
+                value: 'log',
+                child: ListTile(
+                  leading: Icon(Icons.receipt_long),
+                  title: Text('Connection log'),
+                  contentPadding: EdgeInsets.zero,
+                ),
+              ),
+              PopupMenuItem(
+                value: 'settings',
+                child: ListTile(
+                  leading: Icon(Icons.tune),
+                  title: Text('Settings'),
+                  contentPadding: EdgeInsets.zero,
+                ),
+              ),
+              PopupMenuItem(
+                value: 'disconnect',
+                child: ListTile(
+                  leading: Icon(
+                    Icons.power_settings_new,
+                    color: AppColors.error,
                   ),
-                  PopupMenuItem(
-                    value: 'log',
-                    child: ListTile(
-                      leading: Icon(Icons.receipt_long),
-                      title: Text('Connection log'),
-                      contentPadding: EdgeInsets.zero,
-                    ),
+                  title: Text(
+                    'Disconnect',
+                    style: TextStyle(color: AppColors.error),
                   ),
-                  PopupMenuItem(
-                    value: 'files',
-                    child: ListTile(
-                      leading: Icon(Icons.folder_outlined),
-                      title: Text('Browse files'),
-                      contentPadding: EdgeInsets.zero,
-                    ),
-                  ),
-                  PopupMenuItem(
-                    value: 'integration',
-                    child: ListTile(
-                      leading: Icon(Icons.auto_fix_high),
-                      title: Text('Shell integration'),
-                      contentPadding: EdgeInsets.zero,
-                    ),
-                  ),
-                  PopupMenuItem(
-                    value: 'disconnect',
-                    child: ListTile(
-                      leading: Icon(
-                        Icons.power_settings_new,
-                        color: AppColors.error,
-                      ),
-                      title: Text(
-                        'Disconnect',
-                        style: TextStyle(color: AppColors.error),
-                      ),
-                      contentPadding: EdgeInsets.zero,
-                    ),
-                  ),
-                ],
+                  contentPadding: EdgeInsets.zero,
+                ),
               ),
             ],
           ),
-        ),
+        ],
       ),
     );
   }
 }
 
-/// The row of session tabs under the bar. One session per screen for now;
-/// several come with multiple sessions.
-class _SessionTabs extends StatelessWidget {
-  const _SessionTabs({required this.server, required this.statusColor});
+/// The terminal's size in cells, shown for a moment after it changes.
+class _GridSizeChip extends StatelessWidget {
+  const _GridSizeChip({required this.columns, required this.rows});
 
-  final ServerConfig server;
-  final Color statusColor;
+  final int columns;
+  final int rows;
 
   @override
   Widget build(BuildContext context) {
     return Container(
-      height: 40,
-      decoration: const BoxDecoration(
-        color: AppColors.bar,
-        border: Border(bottom: BorderSide(color: AppColors.border)),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+      decoration: BoxDecoration(
+        color: AppColors.surfaceRaised.withValues(alpha: 0.92),
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: AppColors.border),
       ),
-      padding: const EdgeInsets.fromLTRB(8, 4, 8, 6),
-      alignment: Alignment.centerLeft,
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 12),
-        decoration: BoxDecoration(
-          color: AppColors.surface,
-          borderRadius: BorderRadius.circular(AppRadii.key),
-          border: Border.all(color: AppColors.border),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            StatusDot(color: statusColor),
-            const SizedBox(width: 8),
-            ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 200),
-              child: Text(
-                server.label,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(fontSize: 13, color: AppColors.text),
-              ),
-            ),
-          ],
+      child: Text(
+        '$columns × $rows',
+        key: const ValueKey('terminal-grid-size'),
+        style: const TextStyle(
+          fontFamily: AppFonts.mono,
+          fontSize: 13,
+          color: AppColors.text,
         ),
       ),
     );

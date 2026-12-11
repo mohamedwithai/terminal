@@ -13,9 +13,13 @@ import 'package:ssh_app/providers/preferences_providers.dart';
 import 'package:ssh_app/providers/ssh_providers.dart';
 import 'package:ssh_app/providers/vault_providers.dart';
 import 'package:ssh_app/screens/home_screen.dart';
+import 'package:ssh_app/screens/keys/keys_screen.dart';
 import 'package:ssh_app/screens/settings_screen.dart';
 import 'package:ssh_app/screens/terminal/connection_card.dart';
 import 'package:ssh_app/screens/terminal/host_key_sheet.dart';
+import 'package:ssh_app/models/keyboard_layout.dart';
+import 'package:ssh_app/screens/terminal/terminal_keys.dart';
+import 'package:ssh_app/screens/terminal_screen.dart';
 import 'package:ssh_app/screens/terminal_keyboard_bar.dart';
 import 'package:ssh_app/services/preferences_store.dart';
 import 'package:ssh_app/services/ssh/ssh_connection_state.dart';
@@ -27,6 +31,8 @@ import 'package:ssh_app/theme/terminal_themes.dart';
 import 'dart:async';
 
 import 'package:ssh_app/theme/app_theme.dart';
+
+import 'package:xterm/xterm.dart';
 
 import 'support/memory_stores.dart';
 
@@ -135,7 +141,7 @@ void main() {
     );
     await tester.pumpWidget(
       shell(
-        const HomeScreen(initialTab: 1),
+        const KeysScreen(),
         overrides: [vaultServiceProvider.overrideWithValue(vault)],
       ),
     );
@@ -258,8 +264,8 @@ void main() {
     );
   });
 
-  testWidgets('key bar: both pages with CTRL armed', (tester) async {
-    tester.view.physicalSize = const Size(1080, 520);
+  testWidgets('key toolbar and keys panel with CTRL armed', (tester) async {
+    tester.view.physicalSize = const Size(1080, 1200);
     tester.view.devicePixelRatio = 3;
     addTearDown(tester.view.reset);
     await tester.pumpWidget(
@@ -268,14 +274,24 @@ void main() {
           backgroundColor: const Color(0xFF0B0F10),
           body: Align(
             alignment: Alignment.bottomCenter,
-            child: TerminalKeyboardBar(
-              ctrl: ModifierLatch.once,
-              alt: ModifierLatch.off,
-              onToggleCtrl: () {},
-              onToggleAlt: () {},
-              onKey: (_) {},
-              onText: (_) {},
-              onPaste: () {},
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                KeyToolbar(
+                  groups: defaultKeyGroups,
+                  ctrl: ModifierLatch.once,
+                  alt: ModifierLatch.off,
+                  onKey: (_) {},
+                ),
+                KeysPanel(
+                  groups: defaultKeyGroups,
+                  ctrl: ModifierLatch.once,
+                  alt: ModifierLatch.off,
+                  onKey: (_) {},
+                  onCustomize: () {},
+                  onKeyboard: () {},
+                ),
+              ],
             ),
           ),
         ),
@@ -284,13 +300,39 @@ void main() {
     await tester.pumpAndSettle();
     await expectLater(
       find.byType(Scaffold),
-      matchesGoldenFile('goldens/key_bar_page1.png'),
+      matchesGoldenFile('goldens/key_toolbar_panel.png'),
     );
-    await tester.drag(find.byType(PageView), const Offset(-400, 0));
-    await tester.pumpAndSettle();
+  });
+
+  testWidgets('terminal screen: dock, key row, output', (tester) async {
+    phone(tester);
+    await tester.pumpWidget(
+      shell(
+        TerminalScreen(server: server, sessionId: 'golden', autoConnect: false),
+        overrides: [
+          metadataStoreProvider.overrideWithValue(MemoryMetadataStore()),
+          sshSessionStateProvider.overrideWith(
+            (ref, args) =>
+                Stream.value(const SSHConnectionState.disconnected()),
+          ),
+        ],
+      ),
+    );
+    await tester.pump();
+    final terminal = tester
+        .widget<TerminalView>(find.byType(TerminalView))
+        .terminal;
+    terminal.write(
+      'Welcome to Ubuntu 24.04 LTS\r\n\r\n'
+      '\x1b[32mada@build\x1b[0m:\x1b[34m~\x1b[0m\$ ls\r\n'
+      '\x1b[34mprojects\x1b[0m  \x1b[34mbackups\x1b[0m  notes.md  deploy.sh\r\n'
+      '\x1b[32mada@build\x1b[0m:\x1b[34m~\x1b[0m\$ ',
+    );
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 2));
     await expectLater(
-      find.byType(Scaffold),
-      matchesGoldenFile('goldens/key_bar_page2.png'),
+      find.byType(MaterialApp),
+      matchesGoldenFile('goldens/terminal_screen.png'),
     );
   });
 }

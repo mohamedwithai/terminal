@@ -43,6 +43,11 @@ void main() {
   late List<String> disconnected;
   late VaultService vault;
 
+  Future<void> openSwitcher(WidgetTester tester) async {
+    await tester.tap(find.byKey(const ValueKey('session-switcher')));
+    await tester.pumpAndSettle();
+  }
+
   Future<void> pumpApp(WidgetTester tester) async {
     tester.view.physicalSize = const Size(1080, 2400);
     tester.view.devicePixelRatio = 2.625;
@@ -124,10 +129,14 @@ void main() {
     expect(tabs(tester).count, 1);
     expect(tabs(tester).visible, isTrue);
     expect(find.byType(TerminalView), findsOneWidget);
+    expect(find.byKey(const ValueKey('session-switcher')), findsOneWidget);
+    await openSwitcher(tester);
     expect(
       find.byKey(ValueKey('tab-${tabs(tester).tabs.single.id}')),
       findsOneWidget,
     );
+    await tester.tapAt(const Offset(10, 10));
+    await tester.pumpAndSettle();
     // The bottom navigation gives way to the terminal.
     expect(find.byType(NavigationBar), findsNothing);
   });
@@ -200,6 +209,7 @@ void main() {
     );
 
     final first = tabs(tester).tabs.first;
+    await openSwitcher(tester);
     await tester.tap(find.byKey(ValueKey('tab-${first.id}')));
     await tester.pumpAndSettle();
     expect(tabs(tester).activeId, first.id);
@@ -209,6 +219,7 @@ void main() {
       isNot(contains('bravo-output')),
     );
 
+    await openSwitcher(tester);
     await tester.tap(find.byKey(ValueKey('tab-${tabs(tester).tabs.last.id}')));
     await tester.pumpAndSettle();
     expect(terminalOf(tester).buffer.getText(), contains('bravo-output'));
@@ -220,6 +231,7 @@ void main() {
     await pumpApp(tester);
     await openHost(tester, 'Alpha');
 
+    await openSwitcher(tester);
     await tester.tap(find.byKey(const ValueKey('new-session')));
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('new-session-a')));
@@ -228,8 +240,10 @@ void main() {
     expect(tabs(tester).count, 2);
     expect(tabs(tester).tabs.map((t) => t.server.id), ['a', 'a']);
     expect(tabs(tester).tabs.first.id, isNot(tabs(tester).tabs.last.id));
-    expect(find.text('Alpha 1'), findsOneWidget);
     expect(find.text('Alpha 2'), findsOneWidget);
+    await openSwitcher(tester);
+    expect(find.text('Alpha 1'), findsOneWidget);
+    expect(find.text('Alpha 2'), findsNWidgets(2));
     // Different sessions: each has its own connection.
     expect(service.sessions.length, greaterThanOrEqualTo(2));
   });
@@ -248,7 +262,8 @@ void main() {
     await tester.pump();
     terminalOf(tester).write('bravo-output');
 
-    // Close Alpha while Bravo is showing.
+    // Close Alpha while Bravo is showing, from the session switcher.
+    await openSwitcher(tester);
     await tester.tap(find.bySemanticsLabel('Close Alpha'));
     await tester.pumpAndSettle();
     expect(find.text('Close this session?'), findsOneWidget);
@@ -283,6 +298,7 @@ void main() {
       final alpha = tabs(tester).tabs.first;
       final bravo = tabs(tester).tabs.last;
 
+      await openSwitcher(tester);
       await tester.tap(find.bySemanticsLabel('Close Bravo'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Close session'));

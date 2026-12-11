@@ -54,3 +54,7 @@ key.properties
 *.jks.base64
 *.keystore
 keystore-password.txt
+
+# Screen recordings shared for reference, and golden test failure output
+app-screen-records/
+test/failures/

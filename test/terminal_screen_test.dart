@@ -3,11 +3,15 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_riverpod/misc.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ssh_app/models/auth_type.dart';
 import 'package:ssh_app/models/server_config.dart';
+import 'package:ssh_app/providers/ai_providers.dart';
 import 'package:ssh_app/providers/ssh_providers.dart';
+import 'package:ssh_app/providers/vault_providers.dart';
 import 'package:ssh_app/screens/terminal_fit.dart';
+import 'package:ssh_app/services/ai/ai_http.dart';
 import 'package:ssh_app/screens/terminal_screen.dart';
 import 'package:ssh_app/services/ssh/ssh_connection_service.dart';
 import 'package:ssh_app/services/ssh/ssh_connection_session.dart';
@@ -15,6 +19,7 @@ import 'package:ssh_app/services/ssh/ssh_connection_state.dart';
 import 'package:xterm/xterm.dart';
 
 import 'support/fake_terminal_session.dart';
+import 'support/memory_stores.dart';
 
 void main() {
   final server = ServerConfig.create(
@@ -30,27 +35,27 @@ void main() {
     await tester.pumpWidget(_terminalApp(server));
     await tester.pump();
 
-    await tester.tap(find.text('CTRL'));
+    await tester.tap(find.byKey(const ValueKey('key-ctrl')));
     await tester.pump();
     expect(find.byTooltip('CTRL, next key'), findsOneWidget);
     expect(find.byIcon(Icons.lock), findsNothing);
 
-    await tester.tap(find.text('ESC'));
+    await tester.tap(find.byKey(const ValueKey('key-esc')));
     await tester.pump();
     expect(find.byTooltip('CTRL'), findsOneWidget);
 
-    await tester.tap(find.text('CTRL'));
+    await tester.tap(find.byKey(const ValueKey('key-ctrl')));
     await tester.pump();
-    await tester.tap(find.text('CTRL'));
+    await tester.tap(find.byKey(const ValueKey('key-ctrl')));
     await tester.pump();
     expect(find.byTooltip('CTRL, locked'), findsOneWidget);
     expect(find.byIcon(Icons.lock), findsOneWidget);
 
-    await tester.tap(find.text('ESC'));
+    await tester.tap(find.byKey(const ValueKey('key-esc')));
     await tester.pump();
     expect(find.byTooltip('CTRL, locked'), findsOneWidget);
 
-    await tester.tap(find.text('CTRL'));
+    await tester.tap(find.byKey(const ValueKey('key-ctrl')));
     await tester.pump();
     expect(find.byTooltip('CTRL'), findsOneWidget);
     expect(find.byIcon(Icons.lock), findsNothing);
@@ -218,7 +223,7 @@ void main() {
       final session = RecordingSession(server);
       await tester.pumpWidget(_terminalApp(server, session: session));
       await tester.pump();
-      await tester.tap(find.text('CTRL'));
+      await tester.tap(find.byKey(const ValueKey('key-ctrl')));
       await tester.pump();
       session.writes.clear();
 
@@ -226,10 +231,15 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(session.written, 'cat');
-      expect(
-        tester.widget<Text>(find.byKey(const ValueKey('modifier-hint'))).data,
-        'CTRL armed',
+      await tester.scrollUntilVisible(
+        find.byKey(const ValueKey('key-ctrl')),
+        -200,
+        scrollable: find.descendant(
+          of: find.byKey(const ValueKey('key-toolbar')),
+          matching: find.byType(Scrollable),
+        ),
       );
+      expect(find.byTooltip('CTRL, next key'), findsOneWidget);
     });
   });
 
@@ -241,7 +251,7 @@ void main() {
       await tester.pumpWidget(_terminalApp(server, session: session));
       await _openSoftKeyboard(tester);
 
-      await tester.tap(find.text('CTRL'));
+      await tester.tap(find.byKey(const ValueKey('key-ctrl')));
       await tester.pump();
       session.writes.clear();
 
@@ -263,7 +273,7 @@ void main() {
       await _openSoftKeyboard(tester);
 
       for (final letter in ['l', 'D', 'z']) {
-        await tester.tap(find.text('CTRL'));
+        await tester.tap(find.byKey(const ValueKey('key-ctrl')));
         await tester.pump();
         await _imeCommit(tester, letter);
       }
@@ -281,7 +291,7 @@ void main() {
       final session = RecordingSession(server);
       await tester.pumpWidget(_terminalApp(server, session: session));
       await _openSoftKeyboard(tester);
-      await tester.tap(find.text('CTRL'));
+      await tester.tap(find.byKey(const ValueKey('key-ctrl')));
       await tester.pump();
       session.writes.clear();
 
@@ -307,9 +317,9 @@ void main() {
       final session = RecordingSession(server);
       await tester.pumpWidget(_terminalApp(server, session: session));
       await _openSoftKeyboard(tester);
-      await tester.tap(find.text('ALT'));
+      await tester.tap(find.byKey(const ValueKey('key-alt')));
       await tester.pump();
-      await tester.tap(find.text('ALT'));
+      await tester.tap(find.byKey(const ValueKey('key-alt')));
       await tester.pump();
       session.writes.clear();
 
@@ -324,11 +334,11 @@ void main() {
       final session = RecordingSession(server);
       await tester.pumpWidget(_terminalApp(server, session: session));
       await tester.pump();
-      await tester.tap(find.text('CTRL'));
+      await tester.tap(find.byKey(const ValueKey('key-ctrl')));
       await tester.pump();
       session.writes.clear();
 
-      await tester.tap(find.byIcon(Icons.arrow_upward));
+      await tester.tap(find.byKey(const ValueKey('key-up')));
       await tester.pump();
 
       expect(session.written, '\x1b[1;5A');
@@ -595,10 +605,203 @@ void main() {
       await tester.pump();
       expect(_screenText(tester), contains('[session closed]'));
 
-      await tester.tap(find.text('CTRL'));
+      await tester.tap(find.byKey(const ValueKey('key-ctrl')));
       await tester.pump();
       await tester.pump();
       expect(session.shells, hasLength(1));
+    });
+  });
+
+  group('AI command helper', () {
+    testWidgets('without a key it offers to set one up', (tester) async {
+      _phone(tester);
+      await tester.pumpWidget(
+        _terminalApp(
+          server,
+          overrides: [
+            secureStoreProvider.overrideWithValue(MemorySecureStore()),
+          ],
+        ),
+      );
+      await tester.pump();
+      await tester.tap(find.byKey(const ValueKey('ai-command')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('ai-set-up')), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('ai-set-up')));
+      await tester.pumpAndSettle();
+      expect(find.text('AI command helper'), findsOneWidget);
+      await tester.enterText(
+        find.byKey(const ValueKey('ai-key-field')),
+        'sk-test-123456789',
+      );
+      await tester.tap(find.byKey(const ValueKey('ai-key-save')));
+      await tester.pumpAndSettle();
+      expect(find.text('••••••••6789'), findsOneWidget);
+    });
+
+    testWidgets('a suggested command is inserted at the prompt, never run', (
+      tester,
+    ) async {
+      _phone(tester);
+      final session = RecordingSession(server);
+      final secure = MemorySecureStore()..values[aiApiKeyStorageKey] = 'sk-x';
+      final posted = <String>[];
+      Future<HttpReply> post(
+        Uri uri, {
+        required Map<String, String> headers,
+        required String body,
+      }) async {
+        posted.add(body);
+        return (
+          status: 200,
+          body:
+              '{"choices":[{"message":{"content":'
+              '"{\\"command\\": \\"rm -rf ./dist\\", '
+              '\\"explanation\\": \\"Deletes dist.\\"}"}}]}',
+        );
+      }
+
+      await tester.pumpWidget(
+        _terminalApp(
+          server,
+          session: session,
+          overrides: [
+            secureStoreProvider.overrideWithValue(secure),
+            aiPostProvider.overrideWithValue(post),
+          ],
+        ),
+      );
+      await tester.pump();
+      await tester.tap(find.byKey(const ValueKey('ai-command')));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const ValueKey('ai-request')),
+        'delete the dist folder',
+      );
+      await tester.tap(find.byKey(const ValueKey('ai-ask')));
+      await tester.pumpAndSettle();
+
+      expect(posted, hasLength(1));
+      expect(posted.single, contains('delete the dist folder'));
+      expect(find.text('rm -rf ./dist'), findsOneWidget);
+      expect(find.byKey(const ValueKey('ai-risky')), findsOneWidget);
+
+      session.writes.clear();
+      await tester.tap(find.byKey(const ValueKey('ai-insert')));
+      await tester.pumpAndSettle();
+      expect(session.written, 'rm -rf ./dist');
+      expect(session.written, isNot(contains('\r')));
+    });
+  });
+
+  group('scrolling and clear screen', () {
+    testWidgets('the keys panel stands in for the keyboard and sends combos', (
+      tester,
+    ) async {
+      _phone(tester);
+      final session = RecordingSession(server);
+      await tester.pumpWidget(_terminalApp(server, session: session));
+      await tester.pump();
+      await _openSoftKeyboard(tester);
+
+      await tester.tap(find.byKey(const ValueKey('keys-panel-toggle')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('keys-panel')), findsOneWidget);
+      expect(find.byKey(const ValueKey('key-toolbar')), findsNothing);
+      expect(tester.testTextInput.isVisible, isFalse);
+
+      session.writes.clear();
+      final split = find.descendant(
+        of: find.byKey(const ValueKey('keys-panel')),
+        matching: find.byKey(const ValueKey('key-ctrl+b %')),
+      );
+      await tester.scrollUntilVisible(
+        split,
+        150,
+        scrollable: find.descendant(
+          of: find.byKey(const ValueKey('keys-panel')),
+          matching: find.byType(Scrollable),
+        ),
+      );
+      await tester.tap(split);
+      await tester.pump();
+      expect(session.written, '\x02%');
+      // Still the panel: an on-screen key does not bring the keyboard back.
+      expect(find.byKey(const ValueKey('keys-panel')), findsOneWidget);
+
+      await tester.tap(find.byKey(const ValueKey('keys-panel-toggle')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('keys-panel')), findsNothing);
+      expect(find.byKey(const ValueKey('key-toolbar')), findsOneWidget);
+    });
+
+    testWidgets('after Ctrl+L the prompt is on the top row, not half a row '
+        'down', (tester) async {
+      _phone(tester);
+      await tester.pumpWidget(_terminalApp(server));
+      await tester.pump();
+      final terminal = _terminal(tester);
+      for (var i = 0; i < 200; i++) {
+        terminal.write('line $i\r\n');
+      }
+      await tester.pump();
+      await tester.pump();
+      // What bash sends for Ctrl+L, then the prompt.
+      terminal.write('\x1b[H\x1b[2Juser@host:~\$ ');
+      await tester.pump();
+      expect(_render(tester).cursorOffset.dy, closeTo(0, 0.5));
+    });
+
+    testWidgets('a small drag that stops short of the bottom snaps back, so '
+        'new output stays in view', (tester) async {
+      _phone(tester);
+      await tester.pumpWidget(_terminalApp(server));
+      await tester.pump();
+      final terminal = _terminal(tester);
+      for (var i = 0; i < 200; i++) {
+        terminal.write('line $i\r\n');
+      }
+      await tester.pump();
+      final view = find.byType(TerminalView);
+      final cell = _render(tester).cellSize as Size;
+      // Less than a row back: a slip of the finger.
+      await tester.dragFrom(
+        tester.getCenter(view),
+        Offset(0, cell.height / 3 + kDragSlopDefault),
+      );
+      await tester.pumpAndSettle();
+      terminal.write('\x1b[H\x1b[2Juser@host:~\$ ');
+      await tester.pump();
+      expect(_render(tester).cursorOffset.dy, closeTo(0, 0.5));
+      expect(find.byKey(const ValueKey('scroll-to-bottom')), findsNothing);
+    });
+
+    testWidgets('scrolled back, a button and typing both return to the '
+        'newest output', (tester) async {
+      _phone(tester);
+      await tester.pumpWidget(_terminalApp(server));
+      await tester.pump();
+      final terminal = _terminal(tester);
+      for (var i = 0; i < 200; i++) {
+        terminal.write('line $i\r\n');
+      }
+      terminal.write(r'user@host:~$ ');
+      await tester.pump();
+      await tester.fling(find.byType(TerminalView), const Offset(0, 600), 3000);
+      await tester.pumpAndSettle();
+      final jump = find.byKey(const ValueKey('scroll-to-bottom'));
+      expect(jump, findsOneWidget);
+      await tester.tap(jump);
+      await tester.pumpAndSettle();
+      expect(jump, findsNothing);
+
+      await tester.fling(find.byType(TerminalView), const Offset(0, 600), 3000);
+      await tester.pumpAndSettle();
+      expect(jump, findsOneWidget);
+      await _openSoftKeyboard(tester);
+      await _imeCommit(tester, 'l');
+      await tester.pumpAndSettle();
+      expect(jump, findsNothing);
     });
   });
 
@@ -739,12 +942,22 @@ void main() {
   });
 }
 
-/// Paste is on the second page of the key bar.
-Future<void> _tapPasteKey(WidgetTester tester) async {
-  final bar = find.byType(PageView);
-  await tester.drag(bar, const Offset(-400, 0));
-  await tester.pumpAndSettle();
-  await tester.tap(find.byTooltip('Paste'));
+/// Paste is at the end of the key toolbar.
+Future<void> _tapPasteKey(WidgetTester tester) =>
+    _tapToolbarKey(tester, 'paste');
+
+/// Scrolls the key toolbar to the key for [spec] and taps it.
+Future<void> _tapToolbarKey(WidgetTester tester, String spec) async {
+  final key = find.byKey(ValueKey('key-$spec'));
+  await tester.scrollUntilVisible(
+    key,
+    200,
+    scrollable: find.descendant(
+      of: find.byKey(const ValueKey('key-toolbar')),
+      matching: find.byType(Scrollable),
+    ),
+  );
+  await tester.tap(key);
 }
 
 Future<void> _openSoftKeyboard(WidgetTester tester) async {
@@ -828,6 +1041,7 @@ Widget _terminalApp(
   bool pushed = false,
   SSHConnectionSession? session,
   Stream<SSHConnectionState>? states,
+  List<Override> overrides = const [],
 }) {
   final terminal = TerminalScreen(
     server: server,
@@ -836,6 +1050,7 @@ Widget _terminalApp(
   );
   return ProviderScope(
     overrides: [
+      ...overrides,
       sshConnectionServiceProvider.overrideWithValue(
         session == null
             ? SSHConnectionService(hostKeyVerifier: noKnownHosts())

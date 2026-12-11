@@ -95,7 +95,7 @@ void main() {
     await pumpTerminal(tester);
     final shell = await connect(tester);
 
-    await tester.tap(find.byTooltip('Snippets').first);
+    await _openSnippetPicker(tester);
     await tester.pumpAndSettle();
     await tester.tap(find.text('Disk usage'));
     await tester.pump();
@@ -133,7 +133,7 @@ void main() {
       await pumpTerminal(tester);
       await connect(tester);
 
-      await tester.tap(find.byTooltip('Snippets').first);
+      await _openSnippetPicker(tester);
       await tester.pumpAndSettle();
       await tester.tap(find.text('Restart'));
       await tester.pumpAndSettle();
@@ -162,7 +162,7 @@ void main() {
     );
     await pumpTerminal(tester);
     final shell = await connect(tester);
-    await tester.tap(find.byTooltip('Snippets').first);
+    await _openSnippetPicker(tester);
     await tester.pumpAndSettle();
     await tester.tap(find.text('Build'));
     await tester.pump();
@@ -188,7 +188,7 @@ void main() {
     );
     await pumpTerminal(tester);
     await connect(tester);
-    await tester.tap(find.byTooltip('Snippets').first);
+    await _openSnippetPicker(tester);
     await tester.pumpAndSettle();
     await tester.tap(find.text('Long'));
     await tester.pump();
@@ -285,4 +285,11 @@ void main() {
       expect(session.writes, isEmpty);
     });
   });
+}
+
+/// Snippets is in the terminal's menu.
+Future<void> _openSnippetPicker(WidgetTester tester) async {
+  await tester.tap(find.byTooltip('More'));
+  await tester.pumpAndSettle();
+  await tester.tap(find.text('Snippets').last);
 }

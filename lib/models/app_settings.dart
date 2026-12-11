@@ -39,11 +39,12 @@ enum LockTimeout {
   final Duration duration;
 }
 
-enum KeyBarLayout {
-  twoRows('2 rows'),
-  oneRow('1 row');
+/// Where completions show while typing.
+enum SuggestionStyle {
+  nearCursor('Near the cursor'),
+  aboveKeys('Above the keys');
 
-  const KeyBarLayout(this.label);
+  const SuggestionStyle(this.label);
 
   final String label;
 }
@@ -55,7 +56,9 @@ class AppSettings {
     this.font = TerminalFont.jetBrainsMono,
     this.fontSize = defaultFontSize,
     this.cursor = CursorShape.block,
-    this.keyBar = KeyBarLayout.twoRows,
+    this.suggestionStyle = SuggestionStyle.nearCursor,
+    this.aiBaseUrl = defaultAiBaseUrl,
+    this.aiModel = defaultAiModel,
     this.volumeKeys = false,
     this.haptics = true,
     this.hostFontSizes = const {},
@@ -74,6 +77,8 @@ class AppSettings {
   static const minFontSize = 8.0;
   static const maxFontSize = 32.0;
   static const defaultTags = ['Personal', 'Clients'];
+  static const defaultAiBaseUrl = 'https://api.openai.com/v1';
+  static const defaultAiModel = 'gpt-4o-mini';
 
   factory AppSettings.fromJson(Map<String, dynamic> json) {
     T pick<T extends Enum>(List<T> values, Object? name, T fallback) {
@@ -108,7 +113,20 @@ class AppSettings {
           ? _clampSize(fontSize.toDouble())
           : defaultFontSize,
       cursor: pick(CursorShape.values, json['cursor'], CursorShape.block),
-      keyBar: pick(KeyBarLayout.values, json['keyBar'], KeyBarLayout.twoRows),
+      suggestionStyle: pick(
+        SuggestionStyle.values,
+        json['suggestionStyle'],
+        SuggestionStyle.nearCursor,
+      ),
+      aiBaseUrl:
+          json['aiBaseUrl'] is String &&
+              (json['aiBaseUrl'] as String).isNotEmpty
+          ? json['aiBaseUrl'] as String
+          : defaultAiBaseUrl,
+      aiModel:
+          json['aiModel'] is String && (json['aiModel'] as String).isNotEmpty
+          ? json['aiModel'] as String
+          : defaultAiModel,
       volumeKeys: json['volumeKeys'] == true,
       haptics: json['haptics'] != false,
       hostFontSizes: sizes,
@@ -139,7 +157,12 @@ class AppSettings {
   /// Font size for hosts without their own.
   final double fontSize;
   final CursorShape cursor;
-  final KeyBarLayout keyBar;
+  final SuggestionStyle suggestionStyle;
+
+  /// OpenAI-compatible endpoint and model for turning a request into a
+  /// command. The API key is in secure storage, never here.
+  final String aiBaseUrl;
+  final String aiModel;
 
   /// Volume down arms CTRL and volume up sends the up arrow.
   final bool volumeKeys;
@@ -176,7 +199,9 @@ class AppSettings {
     TerminalFont? font,
     double? fontSize,
     CursorShape? cursor,
-    KeyBarLayout? keyBar,
+    SuggestionStyle? suggestionStyle,
+    String? aiBaseUrl,
+    String? aiModel,
     bool? volumeKeys,
     bool? haptics,
     Map<String, double>? hostFontSizes,
@@ -195,7 +220,9 @@ class AppSettings {
       font: font ?? this.font,
       fontSize: fontSize == null ? this.fontSize : _clampSize(fontSize),
       cursor: cursor ?? this.cursor,
-      keyBar: keyBar ?? this.keyBar,
+      suggestionStyle: suggestionStyle ?? this.suggestionStyle,
+      aiBaseUrl: aiBaseUrl ?? this.aiBaseUrl,
+      aiModel: aiModel ?? this.aiModel,
       volumeKeys: volumeKeys ?? this.volumeKeys,
       haptics: haptics ?? this.haptics,
       hostFontSizes: hostFontSizes ?? this.hostFontSizes,
@@ -217,7 +244,9 @@ class AppSettings {
       'font': font.name,
       'fontSize': fontSize,
       'cursor': cursor.name,
-      'keyBar': keyBar.name,
+      'suggestionStyle': suggestionStyle.name,
+      'aiBaseUrl': aiBaseUrl,
+      'aiModel': aiModel,
       'volumeKeys': volumeKeys,
       'haptics': haptics,
       'hostFontSizes': hostFontSizes,

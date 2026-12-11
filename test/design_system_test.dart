@@ -264,6 +264,19 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
+      expect(find.text('Hosts'), findsWidgets);
+      expect(find.text('Connections'), findsOneWidget);
+      await tester.tap(find.text('Connections'));
+      await tester.pumpAndSettle();
+      expect(find.text('OPEN NOW'), findsOneWidget);
+      expect(find.text('RECENT'), findsOneWidget);
+      await tester.tap(find.text('Settings'));
+      await tester.pumpAndSettle();
+      expect(find.widgetWithText(AppBar, 'Settings'), findsOneWidget);
+      await tester.tap(find.text('Hosts').last);
+      await tester.pumpAndSettle();
+
+      // Keys, snippets and files are shortcuts on the Hosts tab.
       await tester.tap(find.text('Files'));
       await tester.pumpAndSettle();
       expect(
