@@ -139,6 +139,11 @@ class TerminalPainter {
 
   /// Paints [line] to [canvas] at [offset]. The x offset of [offset] is usually
   /// 0, and the y offset is the top of the line.
+  ///
+  /// ssh_app patch: backgrounds first, then text. A run of cells in a script
+  /// that needs shaping (Indic: Tamil, Devanagari, ...) or carrying a
+  /// combining mark is drawn as one paragraph across those cells, so vowel
+  /// signs join their consonants instead of being drawn alone.
   void paintLine(
     Canvas canvas,
     Offset offset,
@@ -149,16 +154,115 @@ class TerminalPainter {
 
     for (var i = 0; i < line.length; i++) {
       line.getCellData(i, cellData);
-
-      final charWidth = cellData.content >> CellContent.widthShift;
-      final cellOffset = offset.translate(i * cellWidth, 0);
-
-      paintCell(canvas, cellOffset, cellData);
-
-      if (charWidth == 2) {
+      paintCellBackground(canvas, offset.translate(i * cellWidth, 0), cellData);
+      if (CellContent.widthOf(cellData.content) == 2) {
         i++;
       }
     }
+
+    for (var i = 0; i < line.length; i++) {
+      line.getCellData(i, cellData);
+      final cellOffset = offset.translate(i * cellWidth, 0);
+
+      if (_needsShaping(line, i)) {
+        final end = _shapedRunEnd(line, i);
+        _paintShapedRun(canvas, cellOffset, line, i, end, cellData);
+        i = end - 1;
+        continue;
+      }
+
+      paintCellForeground(canvas, cellOffset, cellData);
+
+      if (CellContent.widthOf(cellData.content) == 2) {
+        i++;
+      }
+    }
+  }
+
+  /// Scripts whose letters change shape with their neighbours.
+  static bool _isComplexScript(int codePoint) =>
+      codePoint >= 0x0900 && codePoint <= 0x0DFF;
+
+  bool _needsShaping(BufferLine line, int index) {
+    final code = line.getCodePoint(index);
+    return code != 0 &&
+        (_isComplexScript(code) || line.getCombining(index) != 0);
+  }
+
+  /// The end (exclusive) of the run starting at [start]: cells that need
+  /// shaping and share its colours and style.
+  int _shapedRunEnd(BufferLine line, int start) {
+    final foreground = line.getForeground(start);
+    final background = line.getBackground(start);
+    final attributes = line.getAttributes(start);
+    var end = start + 1;
+    while (end < line.length &&
+        _needsShaping(line, end) &&
+        line.getForeground(end) == foreground &&
+        line.getBackground(end) == background &&
+        line.getAttributes(end) == attributes) {
+      end++;
+    }
+    return end;
+  }
+
+  void _paintShapedRun(
+    Canvas canvas,
+    Offset offset,
+    BufferLine line,
+    int start,
+    int end,
+    CellData cellData,
+  ) {
+    final text = StringBuffer();
+    for (var i = start; i < end; i++) {
+      text.writeCharCode(line.getCodePoint(i));
+      final mark = line.getCombining(i);
+      if (mark != 0) text.writeCharCode(mark);
+    }
+    final string = text.toString();
+    final cellFlags = cellData.flags;
+    final key = Object.hash(
+      string,
+      cellData.foreground,
+      cellData.background,
+      cellFlags,
+      _textScaler,
+    );
+    var paragraph = _paragraphCache.getLayoutFromCache(key);
+    if (paragraph == null) {
+      var color = cellFlags & CellFlags.inverse == 0
+          ? resolveForegroundColor(cellData.foreground)
+          : resolveBackgroundColor(cellData.background);
+      if (cellFlags & CellFlags.faint != 0) {
+        color = color.withOpacity(0.5);
+      }
+      final style = _textStyle.toTextStyle(
+        color: color,
+        bold: cellFlags & CellFlags.bold != 0,
+        italic: cellFlags & CellFlags.italic != 0,
+        underline: cellFlags & CellFlags.underline != 0,
+      );
+      paragraph = _paragraphCache.performAndCacheLayout(
+        string,
+        style,
+        _textScaler,
+        key,
+      );
+    }
+    // Keep the run inside its cells: squeeze it if the shaped text is wider,
+    // so the columns after it stay where the shell expects them.
+    final available = (end - start) * _cellSize.width;
+    final width = paragraph.maxIntrinsicWidth;
+    if (width <= available || width <= 0) {
+      canvas.drawParagraph(paragraph, offset);
+      return;
+    }
+    canvas.save();
+    canvas.translate(offset.dx, offset.dy);
+    canvas.scale(available / width, 1);
+    canvas.drawParagraph(paragraph, Offset.zero);
+    canvas.restore();
   }
 
   @pragma('vm:prefer-inline')
@@ -233,7 +337,7 @@ class TerminalPainter {
     }
 
     final paint = Paint()..color = color;
-    final doubleWidth = cellData.content >> CellContent.widthShift == 2;
+    final doubleWidth = CellContent.widthOf(cellData.content) == 2;
     final widthScale = doubleWidth ? 2 : 1;
     final size = Size(_cellSize.width * widthScale + 1, _cellSize.height);
     canvas.drawRect(offset & size, paint);

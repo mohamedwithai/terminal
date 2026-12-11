@@ -184,9 +184,9 @@ hosts need.
 8. *(done)* From Termius' 2026 releases: OSC 52 clipboard, upload a file
    and paste its path (for CLI coding agents), command history sheet,
    server auth banner on connect.
-9. Tamil (and other Indic scripts) in the terminal: combining vowel signs
-   get a cell of their own and are drawn alone. Needs a patched xterm
-   (cluster-aware cells and painter).
+9. *(done)* Tamil (and other Indic scripts) in the terminal: zero-width
+   marks no longer take a column, and runs are drawn shaped (patched xterm
+   in `third_party/xterm`).
 
 ## Milestone K: port forwarding
 

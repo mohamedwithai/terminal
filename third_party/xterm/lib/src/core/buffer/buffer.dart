@@ -110,6 +110,14 @@ class Buffer {
     codePoint = charset.translate(codePoint);
 
     final cellWidth = unicodeV11.wcwidth(codePoint);
+    // ssh_app patch: a zero-width combining mark (Tamil ் ீ, Devanagari ्,
+    // accents) belongs to the character before it and takes no column, as
+    // the shell on the server counts it. xterm 4.0.0 gave it a cell of its
+    // own, which moved everything after it one column right.
+    if (cellWidth == 0 && codePoint >= 0x300) {
+      _addCombining(codePoint);
+      return;
+    }
     if (_cursorX >= terminal.viewWidth) {
       index();
       setCursorX(0);
@@ -128,6 +136,24 @@ class Buffer {
     if (cellWidth == 2) {
       writeChar(0);
     }
+  }
+
+  /// ssh_app patch: attaches a combining mark to the cell left of the
+  /// cursor (the start of a wide character, or the end of the line above
+  /// when this one is its continuation). Dropped if there is none.
+  void _addCombining(int codePoint) {
+    var line = currentLine;
+    var x = min(_cursorX, viewWidth) - 1;
+    if (x < 0) {
+      if (!line.isWrapped || absoluteCursorY == 0) return;
+      line = lines[absoluteCursorY - 1];
+      x = viewWidth - 1;
+    }
+    if (x > 0 && line.getCodePoint(x) == 0 && line.getWidth(x - 1) == 2) {
+      x--;
+    }
+    if (line.getCodePoint(x) == 0) return;
+    line.addCombining(x, codePoint);
   }
 
   /// The line at the current cursor position.

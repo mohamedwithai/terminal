@@ -58,7 +58,25 @@ class BufferLine with IndexedItem {
   }
 
   int getWidth(int index) {
-    return _data[index * _cellSize + _cellContent] >> CellContent.widthShift;
+    return CellContent.widthOf(_data[index * _cellSize + _cellContent]);
+  }
+
+  /// ssh_app patch: the combining mark drawn with cell [index], or 0.
+  int getCombining(int index) {
+    return CellContent.combiningOf(_data[index * _cellSize + _cellContent]);
+  }
+
+  /// ssh_app patch: draws [codePoint] (a zero-width combining mark) with the
+  /// character in cell [index]. Returns false when the cell already has one
+  /// or the mark table is full.
+  bool addCombining(int index, int codePoint) {
+    final offset = index * _cellSize + _cellContent;
+    final content = _data[offset];
+    if (content >> CellContent.combiningShift != 0) return false;
+    final mark = CellCombining.indexOf(codePoint);
+    if (mark == 0) return false;
+    _data[offset] = content | (mark << CellContent.combiningShift);
+    return true;
   }
 
   void getCellData(int index, CellData cellData) {
@@ -337,6 +355,8 @@ class BufferLine with IndexedItem {
       final width = getWidth(i);
       if (codePoint != 0 && i + width <= to) {
         builder.writeCharCode(codePoint);
+        final mark = getCombining(i);
+        if (mark != 0) builder.writeCharCode(mark);
       }
     }
 

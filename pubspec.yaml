@@ -54,7 +54,9 @@ dependencies:
   share_plus: 13.3.1
   # Fingerprint / face unlock for the app lock (checked 2026-10-17).
   local_auth: 3.0.2
-  xterm: 4.0.0
+  # xterm 4.0.0 with Tamil / combining-mark fixes, see third_party/xterm/PATCHES.md.
+  xterm:
+    path: third_party/xterm
   # Open links tapped in the terminal (checked 2026-12-11).
   url_launcher: 6.3.3
 

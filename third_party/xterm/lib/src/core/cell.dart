@@ -62,5 +62,36 @@ abstract class CellContent {
   static const codepointMask = 0x1fffff;
 
   static const widthShift = 22;
-  // static const widthMask = 3 << widthShift;
+  static const widthMask = 3;
+
+  /// ssh_app patch: bits 24-31 hold a combining mark drawn with the cell's
+  /// character, as an index into [CellCombining].
+  static const combiningShift = 24;
+
+  /// The cell's width (0, 1 or 2) from its content word.
+  static int widthOf(int content) => (content >> widthShift) & widthMask;
+
+  /// The combining mark stored in [content], or 0.
+  static int combiningOf(int content) =>
+      CellCombining.codeAt(content >> combiningShift & 0xff);
+}
+
+/// ssh_app patch: zero-width combining marks (Tamil ் and ீ, Devanagari ्,
+/// accents) seen so far, so a cell can hold one in 8 bits. Index 0 means
+/// none. After 255 different marks, new ones are dropped.
+abstract class CellCombining {
+  static final _codes = <int>[0];
+  static final _indexes = <int, int>{};
+
+  /// The index for [codePoint], or 0 when the table is full.
+  static int indexOf(int codePoint) {
+    final known = _indexes[codePoint];
+    if (known != null) return known;
+    if (_codes.length > 0xff) return 0;
+    _codes.add(codePoint);
+    return _indexes[codePoint] = _codes.length - 1;
+  }
+
+  static int codeAt(int index) =>
+      index > 0 && index < _codes.length ? _codes[index] : 0;
 }
