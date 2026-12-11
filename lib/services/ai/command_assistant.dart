@@ -32,15 +32,21 @@ abstract interface class CommandAssistant {
   Future<CommandSuggestion> suggest(String request, {String? context});
 }
 
-const _systemPrompt =
+/// The instructions sent with every request.
+const commandSystemPrompt =
     'You turn a request into ONE shell command for a Linux server reached '
     'over SSH (bash unless told otherwise). Reply with JSON only: '
     '{"command": "...", "explanation": "..."}. The command must be a single '
     'line that can be typed at a prompt; join steps with && or pipes. The '
     'explanation is one short sentence in plain words. Prefer safe, '
     'read-only commands when the request allows it. Never add sudo unless '
-    'the request needs it. If the request is not about a command, set '
-    'command to "" and say why in the explanation.';
+    'the request needs it. You cannot see the terminal, so a question '
+    'about the server or the session ("what is my username", "how much '
+    'disk is free", "which folder am I in") is a request for the command '
+    'that answers it (whoami, df -h, pwd). Requests may be in any language, '
+    'Tamil included; write the explanation in the language of the request. '
+    'Only if no command could help, set command to "" and say why in the '
+    'explanation.';
 
 /// [CommandAssistant] for any OpenAI-compatible chat completions endpoint
 /// (OpenAI, OpenRouter, Groq, a local Ollama with its OpenAI API, ...).
@@ -86,7 +92,7 @@ class OpenAiCompatibleAssistant implements CommandAssistant {
       'model': model,
       'temperature': 0,
       'messages': [
-        {'role': 'system', 'content': _systemPrompt},
+        {'role': 'system', 'content': commandSystemPrompt},
         {
           'role': 'user',
           'content': context == null || context.isEmpty

@@ -35,6 +35,19 @@ void main() {
       post: fake,
     );
 
+    test('asks for a command for questions about the server, in any '
+        'language', () async {
+      await assistant().suggest('இதுல யூசர் நேம் என்ன');
+      final body = jsonDecode(calls.single.body) as Map<String, dynamic>;
+      final messages = (body['messages'] as List).cast<Map<String, dynamic>>();
+      expect(messages.first['role'], 'system');
+      expect(messages.first['content'], commandSystemPrompt);
+      expect(commandSystemPrompt, contains('whoami'));
+      expect(commandSystemPrompt, contains('Tamil'));
+      // Tamil text reaches the API intact.
+      expect(messages.last['content'], contains('இதுல யூசர் நேம் என்ன'));
+    });
+
     test('posts the request only, with the key and model', () async {
       reply = (
         status: 200,
