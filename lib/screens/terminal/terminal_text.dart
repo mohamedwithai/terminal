@@ -205,3 +205,7 @@ String uniqueRemoteName(String name, Set<String> taken) {
     }
   }
 }
+
+/// Where "Upload file and paste path" puts files when the login user may not
+/// write to the shell's folder (for example after `su - otheruser`).
+const fallbackUploadFolder = '/tmp';

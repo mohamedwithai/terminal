@@ -1082,24 +1082,34 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen> {
     try {
       handle = await open(server, reuse: session);
       final remote = handle.files;
-      final folder = cwd ?? await remote.home();
-      final taken = {for (final entry in await remote.list(folder)) entry.name};
-      final paths = <String>[];
-      for (final file in files) {
-        final name = uniqueRemoteName(file.name, taken);
-        taken.add(name);
-        final path = joinRemote(folder, name);
-        await remote.upload(path, file.open(), total: file.length);
-        paths.add(path);
+      var folder = cwd ?? await remote.home();
+      String? deniedFolder;
+      List<String> paths;
+      try {
+        paths = await _uploadInto(remote, folder, files);
+      } on RemoteFileException catch (error) {
+        // The shell may be another user than the login (`su - other`), so
+        // the cwd it reports can be closed to the login user. /tmp is
+        // writable by everyone and readable by the other user.
+        if (!error.message.startsWith('Permission denied') ||
+            folder == fallbackUploadFolder) {
+          rethrow;
+        }
+        deniedFolder = folder;
+        folder = fallbackUploadFolder;
+        paths = await _uploadInto(remote, folder, files);
       }
       if (!mounted) return;
       _terminal.paste('${paths.map(shellQuote).join(' ')} ');
       _jumpToBottom();
       _refocus();
+      final where = paths.length == 1
+          ? 'Uploaded to ${paths.single}'
+          : 'Uploaded ${paths.length} files to $folder';
       _snackbar(
-        paths.length == 1
-            ? 'Uploaded to ${paths.single}'
-            : 'Uploaded ${paths.length} files to $folder',
+        deniedFolder == null
+            ? where
+            : '${server.username} cannot write to $deniedFolder. $where',
       );
     } catch (error) {
       _snackbar('Upload failed: $error');
@@ -1107,6 +1117,23 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen> {
       await handle?.release();
       if (mounted) setState(() => _uploading = false);
     }
+  }
+
+  Future<List<String>> _uploadInto(
+    RemoteFileSystem remote,
+    String folder,
+    List<UploadFile> files,
+  ) async {
+    final taken = {for (final entry in await remote.list(folder)) entry.name};
+    final paths = <String>[];
+    for (final file in files) {
+      final name = uniqueRemoteName(file.name, taken);
+      taken.add(name);
+      final path = joinRemote(folder, name);
+      await remote.upload(path, file.open(), total: file.length);
+      paths.add(path);
+    }
+    return paths;
   }
 
   Future<void> _showHistory() async {

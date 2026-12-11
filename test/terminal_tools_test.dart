@@ -232,6 +232,39 @@ void main() {
     expect(session.written, contains("'/home/ada/my photo-1.png' "));
   });
 
+  testWidgets('Upload falls back to /tmp when the folder is not writable', (
+    tester,
+  ) async {
+    final files = FakeRemoteFiles()
+      ..addFolder('/home/ada')
+      ..addFolder('/tmp')
+      ..failures['/home/ada'] = 'Permission denied.';
+    final opener = FakeSftpOpener(files);
+    final session = RecordingSession(server)..connected = true;
+    await pumpTerminal(
+      tester,
+      session,
+      overrides: [
+        sftpOpenerProvider.overrideWithValue(opener.call),
+        uploadPickerProvider.overrideWithValue(
+          () async => [
+            UploadFile(
+              name: 'a.txt',
+              length: 1,
+              open: () => Stream.value(Uint8List.fromList([1])),
+            ),
+          ],
+        ),
+      ],
+    );
+
+    await openMenu(tester, 'Upload file and paste path');
+    await tester.pumpAndSettle();
+    expect(files.calls, contains('upload /tmp/a.txt'));
+    expect(session.written, contains('/tmp/a.txt '));
+    expect(find.textContaining('cannot write to /home/ada'), findsOneWidget);
+  });
+
   testWidgets('Command history puts a command at the prompt without Enter', (
     tester,
   ) async {
