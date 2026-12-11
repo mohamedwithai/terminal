@@ -90,6 +90,10 @@ class SSHConnectionSession {
   /// What the reconnect is waiting for, while it waits for [reconnectGate].
   String? _waitingFor;
 
+  /// The text the server showed before sign-in (SSH auth banner, often
+  /// /etc/issue.net), from the latest connection. The terminal prints it once.
+  String? banner;
+
   /// Incremented whenever an attempt starts or is abandoned. Callbacks from
   /// an older attempt compare against it and stop touching state.
   int _attempt = 0;
@@ -247,6 +251,13 @@ class SSHConnectionSession {
       },
       identities: identities,
       keepAliveInterval: keepAliveInterval,
+      onUserauthBanner: (text) {
+        if (!_isCurrent(attempt)) return;
+        final trimmed = text.trimRight();
+        if (trimmed.isEmpty) return;
+        banner = trimmed;
+        log.add('Server banner:\n$trimmed');
+      },
       onVerifyHostKey: (type, fingerprintBytes) async {
         if (settled || !_isCurrent(attempt)) return false;
         _enterStage(attempt, SSHConnectionStage.verifyingHostKey);

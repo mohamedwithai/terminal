@@ -115,6 +115,8 @@ void main() {
 
     await tester.tap(find.byTooltip('More'));
     await tester.pumpAndSettle();
+    await tester.ensureVisible(find.widgetWithText(ListTile, 'Disconnect'));
+    await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(ListTile, 'Disconnect'));
     await tester.pumpAndSettle();
     expect(find.text('Disconnect?'), findsOneWidget);
@@ -125,6 +127,8 @@ void main() {
     expect(find.byType(TerminalScreen), findsOneWidget);
 
     await tester.tap(find.byTooltip('More'));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.widgetWithText(ListTile, 'Disconnect'));
     await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(ListTile, 'Disconnect'));
     await tester.pumpAndSettle();

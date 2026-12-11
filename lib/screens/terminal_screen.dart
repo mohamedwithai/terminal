@@ -16,7 +16,9 @@ import 'package:ssh_app/providers/keyboard_providers.dart';
 import 'package:ssh_app/providers/preferences_providers.dart';
 import 'package:ssh_app/providers/session_tabs_providers.dart';
 import 'package:ssh_app/providers/snippet_providers.dart';
+import 'package:ssh_app/providers/sftp_providers.dart';
 import 'package:ssh_app/providers/ssh_providers.dart';
+import 'package:ssh_app/providers/terminal_providers.dart';
 import 'package:ssh_app/providers/vault_providers.dart';
 import 'package:ssh_app/screens/pty_resize.dart';
 import 'package:ssh_app/screens/terminal_fit.dart';
@@ -40,9 +42,15 @@ import 'package:ssh_app/screens/terminal/suggestion_panel.dart';
 import 'package:ssh_app/screens/terminal/suggestion_popup.dart';
 import 'package:ssh_app/screens/terminal_input.dart';
 import 'package:ssh_app/screens/keyboard/customize_keyboard_screen.dart';
+import 'package:ssh_app/screens/terminal/find_bar.dart';
+import 'package:ssh_app/screens/terminal/history_sheet.dart';
 import 'package:ssh_app/screens/terminal/terminal_keys.dart';
+import 'package:ssh_app/screens/terminal/terminal_text.dart';
 import 'package:ssh_app/screens/terminal_paste.dart';
 import 'package:ssh_app/screens/terminal_selection.dart';
+import 'package:ssh_app/services/sftp/local_temp_file.dart';
+import 'package:ssh_app/services/sftp/remote_file_system.dart';
+import 'package:ssh_app/services/sftp/sftp_opener.dart';
 import 'package:ssh_app/services/ssh/ssh_connection_session.dart';
 import 'package:ssh_app/services/ssh/ssh_connection_state.dart';
 import 'package:ssh_app/services/ssh/ssh_errors.dart';
@@ -139,8 +147,18 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen> {
   /// The keys panel is shown in place of the soft keyboard.
   var _keysPanel = false;
 
-  /// Height left over below the last whole row. It goes to the bottom as
-  /// padding, so the top row is never cut in half.
+  /// The search bar is open, with its matches and the selected one.
+  var _findOpen = false;
+  var _findQuery = '';
+  List<FindMatch> _findMatches = const [];
+  var _findIndex = -1;
+  final List<TerminalHighlight> _findHighlights = [];
+
+  /// The server's sign-in banner was printed (once per screen).
+  var _bannerShown = false;
+
+  /// An upload from "Upload file" is running.
+  var _uploading = false;
 
   /// The view is scrolled back from the newest output.
   var _scrolledBack = false;
@@ -225,7 +243,7 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen> {
       // Typing always brings the newest output back into view.
       _jumpToBottom();
     };
-    _terminal.onPrivateOSC = _auto.handleOsc;
+    _terminal.onPrivateOSC = _onOsc;
     _terminal.addListener(_auto.onTerminalChanged);
     _terminal.onResize = _onTerminalResize;
     _modifiers.addListener(_onModifiersChanged);
@@ -253,6 +271,7 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen> {
     _modifiers.dispose();
     _outputSub?.cancel();
     _shell?.close();
+    _clearFindHighlights();
     _terminalController.dispose();
     _scrollController.dispose();
     _focusNode.dispose();
@@ -555,6 +574,13 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen> {
         _connectionLost = false;
         _terminal.write('$_resetModes\r\n$reconnectedBanner\r\n');
       }
+      final banner = session.banner;
+      if (!_bannerShown && banner != null) {
+        _bannerShown = true;
+        // Dim, so it reads as the server's notice rather than output.
+        final lines = banner.replaceAll('\r\n', '\n').replaceAll('\n', '\r\n');
+        _terminal.write('\x1b[2m$lines\x1b[0m\r\n');
+      }
       _outputSub = shell.stdout
           .map<List<int>>((chunk) => chunk)
           .transform(const Utf8Decoder(allowMalformed: true))
@@ -799,6 +825,301 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen> {
     }
   }
 
+  /// OSC 52 puts text on this phone's clipboard (tmux, vim over SSH); every
+  /// other private OSC goes to autocomplete (prompt marks, cwd).
+  void _onOsc(String code, List<String> args) {
+    final copied = decodeOsc52(code, args);
+    if (copied != null) {
+      unawaited(Clipboard.setData(ClipboardData(text: copied)));
+      _snackbar('The server copied ${copied.length} characters');
+      return;
+    }
+    _auto.handleOsc(code, args);
+  }
+
+  /// Where the one finger on the terminal went down, to tell a tap from a
+  /// drag or a long press. xterm 4.0.0 never calls TerminalView.onTapUp.
+  Offset? _tapDownAt;
+  DateTime? _tapDownTime;
+
+  void _onTapPointerDown(PointerDownEvent event) {
+    _tapDownAt = _pointers.length == 1 ? event.position : null;
+    _tapDownTime = DateTime.now();
+  }
+
+  void _onTapPointerUp(PointerUpEvent event) {
+    final start = _tapDownAt;
+    final time = _tapDownTime;
+    _tapDownAt = null;
+    if (start == null ||
+        time == null ||
+        (event.position - start).distance > 12 ||
+        DateTime.now().difference(time) > const Duration(milliseconds: 400) ||
+        _terminalController.selection != null) {
+      return;
+    }
+    final view = _terminalViewKey.currentState;
+    if (view == null || !view.mounted) {
+      return;
+    }
+    final render = view.renderTerminal;
+    _onTerminalTap(render.getCellOffset(render.globalToLocal(event.position)));
+  }
+
+  /// A tap on a link offers to open or copy it.
+  void _onTerminalTap(CellOffset offset) {
+    final buffer = _terminal.buffer;
+    if (offset.y < 0 || offset.y >= buffer.lines.length) {
+      return;
+    }
+    final line = logicalLine(buffer, offset.y);
+    final link = linkAt(line.text, line.offset + offset.x);
+    if (link != null) {
+      unawaited(_showLink(link.url));
+    }
+  }
+
+  Future<void> _showLink(String url) async {
+    final choice = await showModalBottomSheet<String>(
+      context: context,
+      useSafeArea: true,
+      builder: (context) => Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 16, 20, 8),
+            child: Text(
+              url,
+              key: const ValueKey('link-url'),
+              style: const TextStyle(fontFamily: AppFonts.mono),
+            ),
+          ),
+          ListTile(
+            key: const ValueKey('link-open'),
+            leading: const Icon(Icons.open_in_new),
+            title: const Text('Open link'),
+            onTap: () => Navigator.of(context).pop('open'),
+          ),
+          ListTile(
+            key: const ValueKey('link-copy'),
+            leading: const Icon(Icons.copy),
+            title: const Text('Copy link'),
+            onTap: () => Navigator.of(context).pop('copy'),
+          ),
+          const SizedBox(height: 8),
+        ],
+      ),
+    );
+    if (!mounted || choice == null) {
+      return;
+    }
+    if (choice == 'copy') {
+      await Clipboard.setData(ClipboardData(text: url));
+      _snackbar('Link copied');
+      return;
+    }
+    final uri = Uri.tryParse(url);
+    final opened = uri != null && await ref.read(openUrlProvider)(uri);
+    if (!opened) {
+      _snackbar('Could not open the link');
+    }
+  }
+
+  void _openFind() {
+    setState(() => _findOpen = true);
+  }
+
+  void _closeFind() {
+    _clearFindHighlights();
+    setState(() {
+      _findOpen = false;
+      _findQuery = '';
+      _findMatches = const [];
+      _findIndex = -1;
+    });
+    _refocus();
+  }
+
+  void _clearFindHighlights() {
+    for (final highlight in _findHighlights) {
+      highlight.dispose();
+    }
+    _findHighlights.clear();
+  }
+
+  /// Most matches highlighted at once; counting goes on past it.
+  static const _maxFindHighlights = 300;
+
+  void _runFind(String query) {
+    final matches = findInBuffer(_terminal.buffer, query);
+    setState(() {
+      _findQuery = query;
+      _findMatches = matches;
+      // Start from the newest match, nearest the prompt.
+      _findIndex = matches.isEmpty ? -1 : matches.length - 1;
+    });
+    _paintFind();
+  }
+
+  void _stepFind(int delta) {
+    if (_findMatches.isEmpty) {
+      return;
+    }
+    // The output may have changed since the search ran.
+    final matches = findInBuffer(_terminal.buffer, _findQuery);
+    setState(() {
+      _findMatches = matches;
+      if (matches.isEmpty) {
+        _findIndex = -1;
+      } else {
+        _findIndex = (_findIndex + delta) % matches.length;
+        if (_findIndex < 0) _findIndex += matches.length;
+      }
+    });
+    _paintFind();
+  }
+
+  void _paintFind() {
+    _clearFindHighlights();
+    final buffer = _terminal.buffer;
+    final count = _findMatches.length;
+    final first = count > _maxFindHighlights ? count - _maxFindHighlights : 0;
+    for (var i = first; i < count; i++) {
+      final match = _findMatches[i];
+      final current = i == _findIndex;
+      _findHighlights.add(
+        _terminalController.highlight(
+          p1: buffer.createAnchorFromOffset(match.start),
+          p2: buffer.createAnchorFromOffset(_clampOffset(buffer, match.end)),
+          color: current
+              ? AppColors.warn.withValues(alpha: 0.75)
+              : AppColors.accent.withValues(alpha: 0.30),
+        ),
+      );
+    }
+    if (_findIndex >= 0) {
+      _scrollToLine(_findMatches[_findIndex].start.y);
+    }
+  }
+
+  CellOffset _clampOffset(Buffer buffer, CellOffset offset) {
+    if (offset.y < buffer.lines.length) {
+      return offset;
+    }
+    return CellOffset(buffer.viewWidth, buffer.lines.length - 1);
+  }
+
+  /// Scrolls so buffer line [line] is in the middle of the view.
+  void _scrollToLine(int line) {
+    final view = _terminalViewKey.currentState;
+    if (view == null || !_scrollController.hasClients) {
+      return;
+    }
+    final cell = view.renderTerminal.cellSize.height;
+    final position = _scrollController.position;
+    final target = (line * cell - position.viewportDimension / 2 + cell).clamp(
+      0.0,
+      position.maxScrollExtent,
+    );
+    _scrollController.jumpTo(target);
+  }
+
+  Future<void> _copyAll() async {
+    final text = bufferText(_terminal.buffer);
+    await Clipboard.setData(ClipboardData(text: text));
+    _snackbar('Copied ${'\n'.allMatches(text).length + 1} lines');
+  }
+
+  /// Writes the whole output to a text file and hands it to "save as".
+  Future<void> _saveOutput() async {
+    final save = ref.read(fileSaverProvider);
+    final stamp = DateTime.now()
+        .toIso8601String()
+        .substring(0, 19)
+        .replaceAll(':', '-');
+    final name = '${_safeName(_server.label)}-$stamp.txt';
+    final file = await LocalTempFile.create(name);
+    try {
+      await file.add(utf8.encode('${bufferText(_terminal.buffer)}\n'));
+      await file.close();
+      final saved = await save(file, name);
+      if (saved) _snackbar('Output saved');
+    } catch (error) {
+      _snackbar('Could not save the output: $error');
+    } finally {
+      await file.delete();
+    }
+  }
+
+  static String _safeName(String text) {
+    final cleaned = text.replaceAll(RegExp(r'[^A-Za-z0-9._-]+'), '-');
+    return cleaned.isEmpty ? 'session' : cleaned;
+  }
+
+  /// Uploads files from the phone to the shell's folder (or home) over this
+  /// session, then pastes their paths at the prompt, as Termius does for
+  /// files and images handed to CLI tools.
+  Future<void> _uploadAndPaste() async {
+    if (_uploading) {
+      return;
+    }
+    final pick = ref.read(uploadPickerProvider);
+    final open = ref.read(sftpOpenerProvider);
+    final server = _server;
+    final session = _session;
+    final cwd = _auto.cwd;
+    final files = await pick();
+    if (!mounted || files.isEmpty) {
+      return;
+    }
+    setState(() => _uploading = true);
+    _snackbar(
+      files.length == 1
+          ? 'Uploading ${files.single.name}...'
+          : 'Uploading ${files.length} files...',
+    );
+    SftpHandle? handle;
+    try {
+      handle = await open(server, reuse: session);
+      final remote = handle.files;
+      final folder = cwd ?? await remote.home();
+      final taken = {for (final entry in await remote.list(folder)) entry.name};
+      final paths = <String>[];
+      for (final file in files) {
+        final name = uniqueRemoteName(file.name, taken);
+        taken.add(name);
+        final path = joinRemote(folder, name);
+        await remote.upload(path, file.open(), total: file.length);
+        paths.add(path);
+      }
+      if (!mounted) return;
+      _terminal.paste('${paths.map(shellQuote).join(' ')} ');
+      _jumpToBottom();
+      _refocus();
+      _snackbar(
+        paths.length == 1
+            ? 'Uploaded to ${paths.single}'
+            : 'Uploaded ${paths.length} files to $folder',
+      );
+    } catch (error) {
+      _snackbar('Upload failed: $error');
+    } finally {
+      await handle?.release();
+      if (mounted) setState(() => _uploading = false);
+    }
+  }
+
+  Future<void> _showHistory() async {
+    final entries = ref.read(commandHistoryProvider).entries(_server.id);
+    final command = await showHistorySheet(context, entries);
+    if (!mounted || command == null) {
+      return;
+    }
+    _terminal.paste(command);
+    _jumpToBottom();
+    _refocus();
+  }
+
   void _snackbar(String text) {
     if (mounted) {
       ScaffoldMessenger.of(context)
@@ -837,6 +1158,7 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen> {
 
   void _onPointerDown(PointerDownEvent event) {
     _trackPointer(event);
+    _onTapPointerDown(event);
     final span = _pointerSpan;
     if (span != null && span > 0) {
       _pinchBase =
@@ -883,9 +1205,87 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen> {
     _refocus();
   }
 
+  /// Shortcuts on a hardware keyboard. Ctrl+Shift keeps them clear of what
+  /// shells and editors use Ctrl for; Ctrl+Tab and Ctrl +/-/0 are not sent
+  /// to programs by other terminals either.
+  bool _onShortcut(LogicalKeyboardKey key) {
+    final keyboard = HardwareKeyboard.instance;
+    if (!keyboard.isControlPressed || keyboard.isAltPressed) {
+      return false;
+    }
+    final shift = keyboard.isShiftPressed;
+    if (shift && key == LogicalKeyboardKey.keyC) {
+      final selection = _terminalController.selection;
+      if (selection != null) {
+        final text = terminalSelectionText(_terminal.buffer, selection);
+        unawaited(Clipboard.setData(ClipboardData(text: text)));
+        _terminalController.clearSelection();
+      }
+      return true;
+    }
+    if (shift && key == LogicalKeyboardKey.keyV) {
+      unawaited(_pasteClipboard());
+      return true;
+    }
+    if (shift && key == LogicalKeyboardKey.keyF) {
+      _openFind();
+      return true;
+    }
+    if (key == LogicalKeyboardKey.equal ||
+        key == LogicalKeyboardKey.add ||
+        key == LogicalKeyboardKey.numpadAdd) {
+      _changeFontSize(1);
+      return true;
+    }
+    if (key == LogicalKeyboardKey.minus ||
+        key == LogicalKeyboardKey.numpadSubtract) {
+      _changeFontSize(-1);
+      return true;
+    }
+    if (key == LogicalKeyboardKey.digit0) {
+      _changeFontSize(0);
+      return true;
+    }
+    // Tabs exist only in the workspace (which passes onBack).
+    if (widget.onBack == null) {
+      return false;
+    }
+    final tabs = ref.read(sessionTabsProvider.notifier);
+    if (key == LogicalKeyboardKey.tab) {
+      final state = ref.read(sessionTabsProvider);
+      final list = state.tabs;
+      final index = list.indexWhere((tab) => tab.id == state.activeId);
+      if (list.length > 1 && index >= 0) {
+        final next = (index + (shift ? -1 : 1)) % list.length;
+        tabs.focus(list[next < 0 ? next + list.length : next].id);
+      }
+      return true;
+    }
+    if (shift && key == LogicalKeyboardKey.keyT) {
+      tabs.open(_server);
+      return true;
+    }
+    return false;
+  }
+
+  /// Ctrl +/-: one point bigger or smaller for this host; Ctrl 0: back to
+  /// the size in Settings.
+  void _changeFontSize(int delta) {
+    final settings = ref.read(appSettingsProvider);
+    final size = delta == 0
+        ? settings.fontSize
+        : (settings.fontSizeFor(_server.id) + delta).clamp(8.0, 32.0);
+    unawaited(
+      ref.read(appSettingsProvider.notifier).setHostFontSize(_server.id, size),
+    );
+  }
+
   /// Applies an armed on-screen modifier to a character typed on a hardware
   /// keyboard, before TerminalView turns the key into a [TerminalKey].
   KeyEventResult _onKeyEvent(FocusNode node, KeyEvent event) {
+    if (event is KeyDownEvent && _onShortcut(event.logicalKey)) {
+      return KeyEventResult.handled;
+    }
     if (event is KeyDownEvent &&
         event.logicalKey == LogicalKeyboardKey.arrowRight &&
         !_modifiers.isArmed &&
@@ -1109,6 +1509,15 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen> {
         bottom: false,
         child: Column(
           children: [
+            if (_findOpen)
+              FindBar(
+                current: _findIndex + 1,
+                total: _findMatches.length,
+                onChanged: _runFind,
+                onNext: () => _stepFind(1),
+                onPrevious: () => _stepFind(-1),
+                onClose: _closeFind,
+              ),
             Expanded(
               child: Stack(
                 fit: StackFit.expand,
@@ -1118,7 +1527,10 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen> {
                       behavior: HitTestBehavior.translucent,
                       onPointerDown: _onPointerDown,
                       onPointerMove: _onPointerMove,
-                      onPointerUp: _endPointer,
+                      onPointerUp: (event) {
+                        _onTapPointerUp(event);
+                        _endPointer(event);
+                      },
                       onPointerCancel: _endPointer,
                       child: TerminalSelectionOverlay(
                         terminal: _terminal,
@@ -1300,6 +1712,11 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen> {
                 ),
               ),
               onCustomizeKeys: () => unawaited(_customizeKeys()),
+              onFind: _openFind,
+              onCopyAll: () => unawaited(_copyAll()),
+              onSaveOutput: () => unawaited(_saveOutput()),
+              onUpload: () => unawaited(_uploadAndPaste()),
+              onHistory: () => unawaited(_showHistory()),
               onDisconnect: () => unawaited(_leave()),
             ),
             if (_keysPanel)
@@ -1372,6 +1789,11 @@ class _TerminalDock extends StatelessWidget {
     required this.onIntegration,
     required this.onFiles,
     required this.onCustomizeKeys,
+    required this.onFind,
+    required this.onCopyAll,
+    required this.onSaveOutput,
+    required this.onUpload,
+    required this.onHistory,
     required this.onDisconnect,
   });
 
@@ -1386,6 +1808,11 @@ class _TerminalDock extends StatelessWidget {
   final VoidCallback onIntegration;
   final VoidCallback onFiles;
   final VoidCallback onCustomizeKeys;
+  final VoidCallback onFind;
+  final VoidCallback onCopyAll;
+  final VoidCallback onSaveOutput;
+  final VoidCallback onUpload;
+  final VoidCallback onHistory;
   final VoidCallback onDisconnect;
 
   @override
@@ -1431,9 +1858,54 @@ class _TerminalDock extends StatelessWidget {
               'integration' => onIntegration(),
               'files' => onFiles(),
               'keys' => onCustomizeKeys(),
+              'find' => onFind(),
+              'copy-all' => onCopyAll(),
+              'save-output' => onSaveOutput(),
+              'upload' => onUpload(),
+              'history' => onHistory(),
               _ => onDisconnect(),
             },
             itemBuilder: (context) => const [
+              PopupMenuItem(
+                value: 'find',
+                child: ListTile(
+                  leading: Icon(Icons.search),
+                  title: Text('Find in output'),
+                  contentPadding: EdgeInsets.zero,
+                ),
+              ),
+              PopupMenuItem(
+                value: 'history',
+                child: ListTile(
+                  leading: Icon(Icons.history),
+                  title: Text('Command history'),
+                  contentPadding: EdgeInsets.zero,
+                ),
+              ),
+              PopupMenuItem(
+                value: 'upload',
+                child: ListTile(
+                  leading: Icon(Icons.attach_file),
+                  title: Text('Upload file and paste path'),
+                  contentPadding: EdgeInsets.zero,
+                ),
+              ),
+              PopupMenuItem(
+                value: 'copy-all',
+                child: ListTile(
+                  leading: Icon(Icons.copy_all),
+                  title: Text('Copy all output'),
+                  contentPadding: EdgeInsets.zero,
+                ),
+              ),
+              PopupMenuItem(
+                value: 'save-output',
+                child: ListTile(
+                  leading: Icon(Icons.save_alt),
+                  title: Text('Save output to a file'),
+                  contentPadding: EdgeInsets.zero,
+                ),
+              ),
               PopupMenuItem(
                 value: 'snippets',
                 child: ListTile(

@@ -55,6 +55,8 @@ dependencies:
   # Fingerprint / face unlock for the app lock (checked 2026-10-17).
   local_auth: 3.0.2
   xterm: 4.0.0
+  # Open links tapped in the terminal (checked 2026-12-11).
+  url_launcher: 6.3.3
 
 dev_dependencies:
   integration_test:

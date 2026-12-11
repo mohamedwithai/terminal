@@ -172,14 +172,21 @@ hosts need.
    not a whole number of rows tall, and xterm showed part of the scrollback
    line above the screen in the leftover strip. `TerminalGridFit` sizes the
    view to whole rows; the spare pixels go below it.
-2. Find in terminal: search the scrollback, highlight matches, next/previous.
-3. Links in the output: tap (or long-press, "Open link") to open a URL.
-4. Key bar editor: pick and reorder keys, custom keys that send a sequence
+2. *(done)* Find in terminal: search the scrollback, highlight matches, next/previous.
+3. *(done)* Links in the output: tap to open or copy a URL.
+4. *(done in the redesign)* Key bar editor: pick and reorder keys, custom keys that send a sequence
    (`Ctrl+C`, `:wq⏎`, `sudo !!⏎`).
 5. Gestures: optional horizontal swipe on the terminal for arrow keys
    (Termius-style), two-finger swipe to switch tabs.
-6. Hardware keyboard: Ctrl+Shift+C / V, Ctrl+Tab, Ctrl+Shift+T, Ctrl+= / -.
-7. Session output: "Copy all", save the session log to a file.
+6. *(done)* Hardware keyboard: Ctrl+Shift+C / V / F, Ctrl+Tab, Ctrl+Shift+T, Ctrl+= / - / 0.
+7. *(done)* Session output: "Copy all", save the output to a file.
+
+8. *(done)* From Termius' 2026 releases: OSC 52 clipboard, upload a file
+   and paste its path (for CLI coding agents), command history sheet,
+   server auth banner on connect.
+9. Tamil (and other Indic scripts) in the terminal: combining vowel signs
+   get a cell of their own and are drawn alone. Needs a patched xterm
+   (cluster-aware cells and painter).
 
 ## Milestone K: port forwarding
 
