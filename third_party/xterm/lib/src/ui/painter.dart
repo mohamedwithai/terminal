@@ -179,6 +179,10 @@ class TerminalPainter {
     }
   }
 
+  /// ssh_app patch: the `wdth` axis value used for shaped runs (62.5 is the
+  /// narrowest Noto Sans Tamil offers; 100 is normal).
+  static double shapedRunWidth = 62.5;
+
   /// Scripts whose letters change shape with their neighbours.
   static bool _isComplexScript(int codePoint) =>
       codePoint >= 0x0900 && codePoint <= 0x0DFF;
@@ -237,12 +241,23 @@ class TerminalPainter {
       if (cellFlags & CellFlags.faint != 0) {
         color = color.withOpacity(0.5);
       }
-      final style = _textStyle.toTextStyle(
-        color: color,
-        bold: cellFlags & CellFlags.bold != 0,
-        italic: cellFlags & CellFlags.italic != 0,
-        underline: cellFlags & CellFlags.underline != 0,
-      );
+      final bold = cellFlags & CellFlags.bold != 0;
+      final style = _textStyle
+          .toTextStyle(
+            color: color,
+            bold: bold,
+            italic: cellFlags & CellFlags.italic != 0,
+            underline: cellFlags & CellFlags.underline != 0,
+          )
+          // A variable font in the fallbacks (ssh_app bundles Noto Sans
+          // Tamil with a width axis) draws condensed, so less of the run
+          // has to be squeezed. Fonts without these axes ignore them.
+          .copyWith(
+            fontVariations: [
+              FontVariation('wdth', shapedRunWidth),
+              FontVariation('wght', bold ? 700 : 400),
+            ],
+          );
       paragraph = _paragraphCache.performAndCacheLayout(
         string,
         style,

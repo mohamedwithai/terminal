@@ -1497,7 +1497,7 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen> {
     final textStyle = TerminalStyle(
       fontSize: fontSize,
       fontFamily: settings.font.fontFamily,
-      fontFamilyFallback: const [...AppFonts.fallback, 'monospace'],
+      fontFamilyFallback: const [...AppFonts.terminalFallback, 'monospace'],
     );
     final card = _cardModel(state);
 

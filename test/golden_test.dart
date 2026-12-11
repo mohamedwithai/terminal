@@ -47,6 +47,7 @@ Future<void> loadFonts() async {
     ],
     'JetBrainsMono': ['JetBrainsMono-Regular.ttf', 'JetBrainsMono-Bold.ttf'],
     'NotoSansTamil': ['NotoSansTamil-Regular.ttf', 'NotoSansTamil-Bold.ttf'],
+    'NotoSansTamilTerminal': ['NotoSansTamil-Variable.ttf'],
   };
   for (final MapEntry(key: family, value: files) in families.entries) {
     final loader = FontLoader(family);

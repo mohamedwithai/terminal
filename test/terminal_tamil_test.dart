@@ -69,7 +69,7 @@ void main() {
             textStyle: const TerminalStyle(
               fontSize: 16,
               fontFamily: AppFonts.mono,
-              fontFamilyFallback: [...AppFonts.fallback, 'monospace'],
+              fontFamilyFallback: [...AppFonts.terminalFallback, 'monospace'],
             ),
           ),
         ),

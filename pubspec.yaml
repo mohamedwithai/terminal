@@ -112,6 +112,11 @@ flutter:
         - asset: assets/fonts/NotoSansTamil-Regular.ttf
         - asset: assets/fonts/NotoSansTamil-Bold.ttf
           weight: 700
+    # The same font as a variable font (wdth 62.5-100, wght). The terminal
+    # draws Tamil condensed with it, so less of it is squeezed into cells.
+    - family: NotoSansTamilTerminal
+      fonts:
+        - asset: assets/fonts/NotoSansTamil-Variable.ttf
 
   # An image asset can refer to one or more resolution-specific "variants", see
   # https://flutter.dev/to/resolution-aware-images

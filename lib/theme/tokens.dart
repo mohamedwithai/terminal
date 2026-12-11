@@ -66,4 +66,8 @@ abstract final class AppFonts {
 
   /// Used for scripts the main fonts do not cover.
   static const fallback = ['NotoSansTamil'];
+
+  /// Fallbacks for terminal text: the variable Tamil font first, which the
+  /// terminal draws condensed (see third_party/xterm/PATCHES.md).
+  static const terminalFallback = ['NotoSansTamilTerminal', 'NotoSansTamil'];
 }
