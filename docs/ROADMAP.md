@@ -176,8 +176,10 @@ hosts need.
 3. *(done)* Links in the output: tap to open or copy a URL.
 4. *(done in the redesign)* Key bar editor: pick and reorder keys, custom keys that send a sequence
    (`Ctrl+C`, `:wq⏎`, `sudo !!⏎`).
-5. Gestures: optional horizontal swipe on the terminal for arrow keys
-   (Termius-style), two-finger swipe to switch tabs.
+5. Gestures: *(done)* hold an arrow key to repeat it, drag while holding
+   to steer (joystick); upload and history keys in the key bar. Still open:
+   swipe on the terminal itself for arrows (clashes with selection and
+   scrolling) and two-finger swipe to switch tabs.
 6. *(done)* Hardware keyboard: Ctrl+Shift+C / V / F, Ctrl+Tab, Ctrl+Shift+T, Ctrl+= / - / 0.
 7. *(done)* Session output: "Copy all", save the output to a file.
 

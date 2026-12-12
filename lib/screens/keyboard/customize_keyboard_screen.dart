@@ -349,6 +349,8 @@ String describeKeySpec(String spec) {
     ModifierAction(ctrl: false) => 'Holds ALT for the next key (twice locks)',
     PasteAction() => 'Pastes the clipboard',
     SnippetsAction() => 'Opens your snippets',
+    UploadAction() => 'Uploads files and types their paths',
+    HistoryAction() => "Opens this host's command history",
     TextAction(:final text) => 'Types "$text"',
     StrokesAction(:final strokes) when strokes.length == 1 =>
       'Sends ${keyLabelFor(spec)}',

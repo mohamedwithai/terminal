@@ -74,6 +74,16 @@ class SnippetsAction extends KeyAction {
   const SnippetsAction();
 }
 
+/// Uploads files to the server and types their paths.
+class UploadAction extends KeyAction {
+  const UploadAction();
+}
+
+/// Opens this host's command history.
+class HistoryAction extends KeyAction {
+  const HistoryAction();
+}
+
 /// A spec that could not be read.
 class KeySpecException implements Exception {
   KeySpecException(this.message);
@@ -120,7 +130,7 @@ const _namedChars = <String, String>{'space': ' ', 'plus': '+'};
 /// Reads a key spec.
 ///
 /// - `ctrl` and `alt` alone are the latching modifier keys.
-/// - `paste` and `snippets` are the app's own keys.
+/// - `paste`, `snippets`, `upload` and `history` are the app's own keys.
 /// - `text:<anything>` types the text after the colon, spaces included.
 /// - Anything else is strokes separated by spaces. A stroke is optional
 ///   modifiers (`ctrl+`, `alt+`, `shift+`) and then a named key (`esc`,
@@ -147,6 +157,10 @@ KeyAction parseKeySpec(String spec) {
       return const PasteAction();
     case 'snippets':
       return const SnippetsAction();
+    case 'upload':
+      return const UploadAction();
+    case 'history':
+      return const HistoryAction();
   }
   final strokes = [
     for (final part in trimmed.split(RegExp(r'\s+'))) _parseStroke(part),
@@ -227,6 +241,10 @@ String keyLabelFor(String spec) {
       return 'paste';
     case 'snippets':
       return 'snippets';
+    case 'upload':
+      return 'upload';
+    case 'history':
+      return 'history';
   }
   return trimmed
       .split(RegExp(r'\s+'))
@@ -414,7 +432,11 @@ final defaultKeyGroups = List<KeyGroup>.unmodifiable([
     inToolbar: false,
     keys: _keys([for (var i = 1; i <= 12; i++) 'f$i']),
   ),
-  KeyGroup(id: 'tools', name: 'Tools', keys: _keys(['paste', 'snippets'])),
+  KeyGroup(
+    id: 'tools',
+    name: 'Tools',
+    keys: _keys(['paste', 'upload', 'history', 'snippets']),
+  ),
 ]);
 
 /// Specs offered when adding a key, so nobody has to know the syntax.
@@ -468,6 +490,8 @@ const keySuggestions = <String>[
   'f11',
   'f12',
   'paste',
+  'upload',
+  'history',
   'snippets',
 ];
 

@@ -397,6 +397,10 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen> {
         unawaited(_pasteClipboard());
       case SnippetsAction():
         unawaited(_openSnippets());
+      case UploadAction():
+        unawaited(_uploadAndPaste());
+      case HistoryAction():
+        unawaited(_showHistory());
       case TextAction(:final text):
         _terminal.textInput(text);
         _refocus();
