@@ -1,4 +1,5 @@
 import 'package:ssh_app/models/auth_type.dart';
+import 'package:ssh_app/models/forward_rule.dart';
 import 'package:ssh_app/models/host_validator.dart';
 import 'package:uuid/uuid.dart';
 
@@ -20,6 +21,7 @@ class ServerConfig {
     this.tags = const [],
     this.lastConnectedAt,
     this.keyId,
+    this.forwards = const [],
   });
 
   /// New server with a UUID and matching created/updated timestamps.
@@ -64,6 +66,7 @@ class ServerConfig {
       keyId: json['keyId'] is String && (json['keyId'] as String).isNotEmpty
           ? json['keyId'] as String
           : null,
+      forwards: forwardRulesFromJson(json['forwards']),
     );
   }
 
@@ -86,6 +89,10 @@ class ServerConfig {
   /// private key and the key comes from the key store. Null means the key
   /// was pasted for this server alone.
   final String? keyId;
+
+  /// Port forwarding rules. The edit form does not change them; they are
+  /// saved through `VaultService.saveForwards`.
+  final List<ForwardRule> forwards;
 
   /// Field messages for the add/edit form. Empty when the record is usable.
   Map<String, String> get fieldErrors {
@@ -148,6 +155,7 @@ class ServerConfig {
     DateTime? lastConnectedAt,
     String? keyId,
     bool clearKeyId = false,
+    List<ForwardRule>? forwards,
   }) {
     return ServerConfig(
       id: id ?? this.id,
@@ -161,6 +169,7 @@ class ServerConfig {
       tags: tags ?? this.tags,
       lastConnectedAt: lastConnectedAt ?? this.lastConnectedAt,
       keyId: clearKeyId ? null : keyId ?? this.keyId,
+      forwards: forwards ?? this.forwards,
     );
   }
 
@@ -178,6 +187,7 @@ class ServerConfig {
       if (lastConnectedAt != null)
         'lastConnectedAt': lastConnectedAt!.toUtc().toIso8601String(),
       if (keyId != null) 'keyId': keyId,
+      if (forwards.isNotEmpty) 'forwards': forwardRulesToJson(forwards),
     };
   }
 
@@ -194,7 +204,8 @@ class ServerConfig {
         other.updatedAt.toUtc() == updatedAt.toUtc() &&
         _sameTags(other.tags, tags) &&
         other.lastConnectedAt?.toUtc() == lastConnectedAt?.toUtc() &&
-        other.keyId == keyId;
+        other.keyId == keyId &&
+        _sameList(other.forwards, forwards);
   }
 
   @override
@@ -210,6 +221,7 @@ class ServerConfig {
     Object.hashAll(tags),
     lastConnectedAt?.toUtc(),
     keyId,
+    Object.hashAll(forwards),
   );
 
   @override
@@ -248,7 +260,9 @@ DateTime? _optionalDate(Object? value) {
   return value is String ? DateTime.tryParse(value)?.toUtc() : null;
 }
 
-bool _sameTags(List<String> a, List<String> b) {
+bool _sameTags(List<String> a, List<String> b) => _sameList(a, b);
+
+bool _sameList<T>(List<T> a, List<T> b) {
   if (a.length != b.length) {
     return false;
   }

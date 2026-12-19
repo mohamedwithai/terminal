@@ -192,11 +192,20 @@ hosts need.
 
 ## Milestone K: port forwarding
 
-1. Rules per host: local (`-L`), remote (`-R`), dynamic SOCKS (`-D`).
-2. Start with the terminal session or on their own (no terminal); a list
-   with on/off switches and live status (listening, connections, errors).
-3. Keep running in the background under the foreground service; the
-   notification counts tunnels.
+K1 (local only, then a phone test):
+
+1. *(done)* Local (`-L`) rules stored with the host: name, local port,
+   remote host (default 127.0.0.1), remote port.
+2. *(done)* Terminal menu → Port forwarding sheet: a switch per rule, live
+   status (listening / N connections / error), Open in browser.
+3. *(done)* Runs over the terminal session's current SSHClient and moves
+   to the new client after an auto-reconnect; phone ports bind to loopback
+   only and stay open meanwhile; they close with the last terminal.
+4. *(done)* Kept alive by the sessions' foreground service; the
+   notification shows the tunnel count.
+
+K2 (after the phone test): remote (`-R`) and dynamic SOCKS (`-D`) in the
+UI (the forwarder already handles both).
 
 ## Milestone L: jump hosts and connection options
 

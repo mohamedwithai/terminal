@@ -10,8 +10,9 @@ import 'package:flutter/services.dart';
 /// apps.
 abstract interface class SessionForegroundService {
   /// Shows the notification for the active sessions, named by
-  /// [sessionLabels], or stops the service when there are none.
-  Future<void> update(List<String> sessionLabels);
+  /// [sessionLabels], with the number of port [forwards] running over them,
+  /// or stops the service when there are no sessions.
+  Future<void> update(List<String> sessionLabels, {int forwards = 0});
 
   /// Asks for permission to show notifications, which Android 13 and later
   /// need. Returns whether it is granted.
@@ -35,7 +36,7 @@ class NoopSessionForegroundService implements SessionForegroundService {
   const NoopSessionForegroundService();
 
   @override
-  Future<void> update(List<String> sessionLabels) async {}
+  Future<void> update(List<String> sessionLabels, {int forwards = 0}) async {}
 
   @override
   Future<bool> requestNotificationPermission() async => true;
@@ -71,8 +72,11 @@ class AndroidSessionForegroundService implements SessionForegroundService {
   }
 
   @override
-  Future<void> update(List<String> sessionLabels) {
-    return _channel.invokeMethod<void>('update', {'labels': sessionLabels});
+  Future<void> update(List<String> sessionLabels, {int forwards = 0}) {
+    return _channel.invokeMethod<void>('update', {
+      'labels': sessionLabels,
+      'forwards': forwards,
+    });
   }
 
   @override

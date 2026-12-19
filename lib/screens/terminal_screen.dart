@@ -12,6 +12,7 @@ import 'package:ssh_app/models/keyboard_layout.dart';
 import 'package:ssh_app/models/server_config.dart';
 import 'package:ssh_app/providers/app_lock_providers.dart';
 import 'package:ssh_app/providers/autocomplete_providers.dart';
+import 'package:ssh_app/providers/forward_providers.dart';
 import 'package:ssh_app/providers/keyboard_providers.dart';
 import 'package:ssh_app/providers/preferences_providers.dart';
 import 'package:ssh_app/providers/session_tabs_providers.dart';
@@ -23,6 +24,7 @@ import 'package:ssh_app/providers/vault_providers.dart';
 import 'package:ssh_app/screens/pty_resize.dart';
 import 'package:ssh_app/screens/terminal_fit.dart';
 import 'package:ssh_app/models/snippet.dart';
+import 'package:ssh_app/screens/forward/port_forwarding_sheet.dart';
 import 'package:ssh_app/screens/files/sftp_browser_screen.dart';
 import 'package:ssh_app/screens/server_form_screen.dart';
 import 'package:ssh_app/screens/snippets/run_sheet.dart';
@@ -520,6 +522,13 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen> {
         _wasConnected = true;
         _recordConnected();
         _ensureShell();
+        // The host's enabled forwards run over this session; after a
+        // reconnect they move to its new client.
+        unawaited(
+          ref
+              .read(portForwardsProvider.notifier)
+              .attachSession(_server, _sessionId),
+        );
       case SSHConnectionStatus.reconnecting when !_connectionLost:
         _connectionLost = true;
         // The old shell went with the connection.
@@ -1742,6 +1751,8 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen> {
                       SftpBrowserScreen(server: _server, reuse: _session),
                 ),
               ),
+              onForwarding: () =>
+                  unawaited(showPortForwardingSheet(context, server: _server)),
               onCustomizeKeys: () => unawaited(_customizeKeys()),
               onFind: _openFind,
               onCopyAll: () => unawaited(_copyAll()),
@@ -1819,6 +1830,7 @@ class _TerminalDock extends StatelessWidget {
     required this.onLog,
     required this.onIntegration,
     required this.onFiles,
+    required this.onForwarding,
     required this.onCustomizeKeys,
     required this.onFind,
     required this.onCopyAll,
@@ -1838,6 +1850,7 @@ class _TerminalDock extends StatelessWidget {
   final VoidCallback onLog;
   final VoidCallback onIntegration;
   final VoidCallback onFiles;
+  final VoidCallback onForwarding;
   final VoidCallback onCustomizeKeys;
   final VoidCallback onFind;
   final VoidCallback onCopyAll;
@@ -1888,6 +1901,7 @@ class _TerminalDock extends StatelessWidget {
               'log' => onLog(),
               'integration' => onIntegration(),
               'files' => onFiles(),
+              'forward' => onForwarding(),
               'keys' => onCustomizeKeys(),
               'find' => onFind(),
               'copy-all' => onCopyAll(),
@@ -1950,6 +1964,14 @@ class _TerminalDock extends StatelessWidget {
                 child: ListTile(
                   leading: Icon(Icons.folder_outlined),
                   title: Text('Browse files'),
+                  contentPadding: EdgeInsets.zero,
+                ),
+              ),
+              PopupMenuItem(
+                value: 'forward',
+                child: ListTile(
+                  leading: Icon(Icons.swap_horiz),
+                  title: Text('Port forwarding'),
                   contentPadding: EdgeInsets.zero,
                 ),
               ),

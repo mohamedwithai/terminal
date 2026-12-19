@@ -1,5 +1,8 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:ssh_app/providers/forward_providers.dart';
 import 'package:ssh_app/providers/preferences_providers.dart';
 import 'package:ssh_app/providers/ssh_providers.dart';
 import 'package:ssh_app/services/network_monitor.dart';
@@ -26,12 +29,18 @@ final networkMonitorProvider = Provider<NetworkMonitor>((ref) {
 /// Keeps sessions alive while the user is in another app. The app watches
 /// this once at the top (see `SessionKeeperScope`).
 final sessionKeeperProvider = Provider<SessionKeeper>((ref) {
+  final forwardCounts = StreamController<int>.broadcast();
+  ref.listen(openForwardCountProvider, (_, count) => forwardCounts.add(count));
   final keeper = SessionKeeper(
     connections: ref.watch(sshConnectionServiceProvider),
     foregroundService: ref.watch(sessionForegroundServiceProvider),
     networkMonitor: ref.watch(networkMonitorProvider),
     preferences: ref.watch(preferencesStoreProvider),
+    forwardCounts: forwardCounts.stream,
   )..start();
-  ref.onDispose(keeper.dispose);
+  ref.onDispose(() {
+    keeper.dispose();
+    unawaited(forwardCounts.close());
+  });
   return keeper;
 });

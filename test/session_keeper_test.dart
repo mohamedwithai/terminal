@@ -37,6 +37,7 @@ void main() {
     bool online = true,
     bool permissionGranted = true,
     PreferencesStore? preferences,
+    Stream<int> forwardCounts = const Stream.empty(),
   }) {
     final connections = SSHConnectionService(
       hostKeyVerifier: noKnownHosts(),
@@ -51,6 +52,7 @@ void main() {
       foregroundService: foreground,
       networkMonitor: network,
       preferences: preferences ?? MemoryPreferencesStore(),
+      forwardCounts: forwardCounts,
     )..start();
     addTearDown(() {
       keeper.dispose();
@@ -122,6 +124,31 @@ void main() {
     await tester.pump();
     expect(foreground.updates.last, ['Build box']);
     expect(foreground.permissionRequests, 1);
+  });
+
+  testWidgets('the notification shows how many forwards run', (tester) async {
+    final counts = StreamController<int>.broadcast();
+    addTearDown(counts.close);
+    final (:connections, :foreground, keeper: _, network: _) = setUpKeeper(
+      online: false,
+      forwardCounts: counts.stream,
+    );
+    final session = connections.getOrCreateSession('session-1', server);
+    session.debugSimulateConnectionLost(
+      const ServerCredentials(password: 'secret'),
+    );
+    await tester.pump();
+    expect(foreground.forwardCounts.last, 0);
+
+    counts.add(2);
+    await tester.pump();
+    expect(foreground.updates.last, ['Build box']);
+    expect(foreground.forwardCounts.last, 2);
+
+    final posted = foreground.updates.length;
+    counts.add(2);
+    await tester.pump();
+    expect(foreground.updates, hasLength(posted), reason: 'nothing changed');
   });
 
   testWidgets('Disconnect in the notification disconnects every session', (
@@ -298,9 +325,12 @@ class _FakeForegroundService implements SessionForegroundService {
   @override
   Future<void> notify(String title, String text) async {}
 
+  final forwardCounts = <int>[];
+
   @override
-  Future<void> update(List<String> sessionLabels) async {
+  Future<void> update(List<String> sessionLabels, {int forwards = 0}) async {
     updates.add(sessionLabels);
+    forwardCounts.add(forwards);
   }
 
   @override

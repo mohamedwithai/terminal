@@ -4,6 +4,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:share_plus/share_plus.dart';
+import 'package:ssh_app/models/forward_rule.dart';
 import 'package:ssh_app/models/ssh_key_record.dart';
 import 'package:ssh_app/providers/app_lock_providers.dart';
 import 'package:ssh_app/providers/preferences_providers.dart';
@@ -90,6 +91,19 @@ class ServerListNotifier extends AsyncNotifier<List<ServerConfig>> {
         for (final server in current) server.id == id ? updated : server,
       ]);
     }
+  }
+
+  /// Replaces a host's port forwarding rules. The list updates at once.
+  Future<void> saveForwards(String id, List<ForwardRule> forwards) async {
+    final vault = ref.read(vaultServiceProvider);
+    final current = state.asData?.value;
+    if (current != null) {
+      state = AsyncData([
+        for (final server in current)
+          server.id == id ? server.copyWith(forwards: forwards) : server,
+      ]);
+    }
+    await vault.saveForwards(id, forwards);
   }
 
   Future<void> delete(String id) async {

@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:dartssh2/dartssh2.dart';
 import 'package:ssh_app/models/auth_type.dart';
+import 'package:ssh_app/models/forward_rule.dart';
 import 'package:ssh_app/models/known_host.dart';
 import 'package:ssh_app/models/server_config.dart';
 import 'package:ssh_app/models/server_credentials.dart';
@@ -327,6 +328,23 @@ class VaultService {
     });
   }
 
+  /// Replaces [serverId]'s port forwarding rules. Only the metadata
+  /// changes; returns the updated record, or null if the server is gone.
+  Future<ServerConfig?> saveForwards(
+    String serverId,
+    List<ForwardRule> forwards,
+  ) {
+    return _lock(() async {
+      final server = await _metadata.getServer(serverId);
+      if (server == null) {
+        return null;
+      }
+      final updated = server.copyWith(forwards: List.unmodifiable(forwards));
+      await _metadata.putServer(updated);
+      return updated;
+    });
+  }
+
   /// Removes the Hive record and the `cred_<id>` secret.
   Future<void> deleteServer(String id) {
     return _lock(() => _deleteServer(id));
@@ -379,8 +397,9 @@ class VaultService {
     final stored = normalized.copyWith(
       createdAt: existing?.createdAt ?? now,
       updatedAt: now,
-      // The form does not edit this; keep what the vault recorded.
+      // The form does not edit these; keep what the vault recorded.
       lastConnectedAt: existing?.lastConnectedAt,
+      forwards: existing?.forwards ?? normalized.forwards,
     );
     final key = credentialStorageKey(stored.id);
     try {

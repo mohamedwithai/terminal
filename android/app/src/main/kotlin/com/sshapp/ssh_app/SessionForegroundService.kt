@@ -95,7 +95,12 @@ class SessionForegroundService : Service() {
         }
 
         val count = labels.size
-        val title = if (count == 1) "1 SSH session active" else "$count SSH sessions active"
+        val sessions = if (count == 1) "1 SSH session active" else "$count SSH sessions active"
+        val title = when (forwards) {
+            0 -> sessions
+            1 -> "$sessions · 1 tunnel"
+            else -> "$sessions · $forwards tunnels"
+        }
         // Same as tapping the launcher icon: brings the running task forward.
         val openApp = Intent(this, MainActivity::class.java)
             .setAction(Intent.ACTION_MAIN)
@@ -149,6 +154,9 @@ class SessionForegroundService : Service() {
 
         /** Labels of the active sessions; empty when there are none. */
         private var labels: List<String> = emptyList()
+
+        /** Port forwards running over the sessions. */
+        private var forwards: Int = 0
 
         /** The service while it is in the foreground. */
         private var running: SessionForegroundService? = null
@@ -205,8 +213,9 @@ class SessionForegroundService : Service() {
 
         /** Shows [activeLabels] in the notification, starting the service if
          * needed, or stops it when the list is empty. Main thread only. */
-        fun update(context: Context, activeLabels: List<String>) {
+        fun update(context: Context, activeLabels: List<String>, forwardCount: Int = 0) {
             labels = activeLabels
+            forwards = forwardCount
             val service = running
             if (activeLabels.isEmpty()) {
                 // A start still on its way stops itself in onStartCommand:

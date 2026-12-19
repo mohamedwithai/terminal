@@ -25,7 +25,8 @@ class MainActivity : FlutterFragmentActivity() {
             when (call.method) {
                 "update" -> {
                     val labels = call.argument<List<String>>("labels") ?: emptyList()
-                    SessionForegroundService.update(applicationContext, labels)
+                    val forwards = call.argument<Int>("forwards") ?: 0
+                    SessionForegroundService.update(applicationContext, labels, forwards)
                     result.success(null)
                 }
                 "requestNotificationPermission" -> requestNotificationPermission(result)

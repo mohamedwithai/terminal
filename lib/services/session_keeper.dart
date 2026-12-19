@@ -25,6 +25,7 @@ class SessionKeeper {
     required this.foregroundService,
     required this.networkMonitor,
     required this.preferences,
+    this.forwardCounts = const Stream.empty(),
   });
 
   /// Set once the notifications-off hint has been shown.
@@ -35,10 +36,16 @@ class SessionKeeper {
   final NetworkMonitor networkMonitor;
   final PreferencesStore preferences;
 
+  /// The number of port forwards running, each time it changes; shown in
+  /// the notification.
+  final Stream<int> forwardCounts;
+
   AppLifecycleListener? _lifecycle;
   final List<StreamSubscription<Object?>> _subscriptions = [];
   final _notificationHints = StreamController<void>.broadcast();
   List<String> _shownLabels = const [];
+  var _forwards = 0;
+  var _shownForwards = 0;
   var _askedForPermission = false;
   var _notificationsDenied = false;
 
@@ -62,6 +69,12 @@ class SessionKeeper {
 
     _subscriptions.add(
       connections.changes.listen((_) => unawaited(_syncForegroundService())),
+    );
+    _subscriptions.add(
+      forwardCounts.listen((count) {
+        _forwards = count;
+        unawaited(_syncForegroundService());
+      }),
     );
     _subscriptions.add(
       foregroundService.disconnectRequests.listen(
@@ -109,11 +122,12 @@ class SessionKeeper {
     final labels = [
       for (final session in connections.activeSessions) session.server.label,
     ];
-    if (listEquals(labels, _shownLabels)) {
+    if (listEquals(labels, _shownLabels) && _forwards == _shownForwards) {
       return;
     }
     final firstConnect = _shownLabels.isEmpty && labels.isNotEmpty;
     _shownLabels = labels;
+    _shownForwards = _forwards;
     await _update(labels);
 
     if (firstConnect && !_askedForPermission) {
@@ -147,7 +161,7 @@ class SessionKeeper {
 
   Future<void> _update(List<String> labels) async {
     try {
-      await foregroundService.update(labels);
+      await foregroundService.update(labels, forwards: _shownForwards);
     } catch (error) {
       debugPrint('Could not update the session notification: $error');
     }
